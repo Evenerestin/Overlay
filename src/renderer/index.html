@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Electron</title>
+    <!-- https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: local-file:"
+    />
+    <script>
+      // Prevent flash of unstyled content by setting color scheme before rendering
+      ;(function () {
+        const theme = localStorage.getItem('mantine-color-scheme') || 'auto'
+        document.documentElement.setAttribute('data-mantine-color-scheme', theme)
+      })()
+    </script>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
