@@ -351,9 +351,32 @@ export class GifOrganizer {
     )
     gifs.push(...bookmarkRows.map(this.mapRowToBookmark))
 
-    // TODO: If recursive, get GIFs from subfolders too
+    if (recursive) {
+      // Get all descendant folders
+      const descendantIds = this.getAllDescendantFolderIds(folderId)
+      for (const childId of descendantIds) {
+        const childGifs = this.getGifsInFolder(childId, false)
+        gifs.push(...childGifs)
+      }
+    }
 
     return gifs
+  }
+
+  // Helper to get all descendant folder IDs
+  getAllDescendantFolderIds(folderId: string): string[] {
+    const ids: string[] = []
+    const stack: string[] = [folderId]
+    while (stack.length > 0) {
+      const current = stack.pop()!
+      const children = this.db.all<any>('SELECT id FROM folders WHERE parent_id = ?', [current])
+      for (const child of children) {
+        ids.push(child.id)
+        stack.push(child.id)
+      }
+    }
+    // Remove the root folderId itself
+    return ids.filter((id) => id !== folderId)
   }
 
   /**

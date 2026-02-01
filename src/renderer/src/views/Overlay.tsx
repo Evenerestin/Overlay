@@ -9,7 +9,6 @@ export default function Overlay(): React.JSX.Element {
   const [selectedGifs, setSelectedGifs] = useState<string[]>([])
 
   useEffect(() => {
-    // ESC key handler for overlay mode
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleCloseOverlay()
@@ -25,7 +24,6 @@ export default function Overlay(): React.JSX.Element {
 
   const handleGifDoubleClick = async (gif: GifItem) => {
     await window.electron.invoke('send-gif', gif.id)
-    // Close overlay after sending GIF
     window.electron.send('close-overlay')
   }
 
@@ -35,7 +33,6 @@ export default function Overlay(): React.JSX.Element {
 
   return (
     <Box style={{ width: '100vw', height: '100vh', display: 'flex', flexDirection: 'column' }}>
-      {/* Overlay Header */}
       <Paper withBorder p="md">
         <Flex gap="md" align="center">
           <TextInput

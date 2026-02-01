@@ -1,5 +1,7 @@
 import {
+  ActionIcon,
   AspectRatio,
+  BackgroundImage,
   Badge,
   Box,
   Button,
@@ -8,6 +10,7 @@ import {
   Image,
   Loader,
   Menu,
+  Paper,
   Stack,
   Text
 } from '@mantine/core'
@@ -19,11 +22,20 @@ import {
   IconPointer,
   IconSend,
   IconStar,
+  IconStarFilled,
   IconTag,
   IconTrash
 } from '@tabler/icons-react'
-import React, { useEffect, useState } from 'react'
+import path from 'path'
+import React, { createContext, useEffect, useMemo, useRef, useState } from 'react'
 import { GifItem } from '../../../shared/types'
+import './GifGrid.css'
+
+export const GifGridContext = createContext<{
+  folderId: string | null
+  loadGifs: () => Promise<void>
+  handleFavoriteToggle: (gifId: string, newIsFavorite: boolean) => void
+}>({ folderId: null, loadGifs: async () => {}, handleFavoriteToggle: () => {} })
 
 interface GifGridProps {
   folderId: string | null
@@ -48,7 +60,17 @@ export function GifGrid({
 }: GifGridProps) {
   const [gifs, setGifs] = useState<GifItem[]>([])
   const [loading, setLoading] = useState(false)
-  const fileInputRef = React.useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleFavoriteToggle = (gifId: string, newIsFavorite: boolean) => {
+    setGifs((prevGifs) => {
+      if (folderId === 'favorites' && !newIsFavorite) {
+        return prevGifs.filter((g) => g.id !== gifId)
+      } else {
+        return prevGifs.map((g) => (g.id === gifId ? { ...g, isFavorite: newIsFavorite } : g))
+      }
+    })
+  }
 
   useEffect(() => {
     loadGifs()
@@ -57,11 +79,23 @@ export function GifGrid({
   const loadGifs = async () => {
     setLoading(true)
     try {
-      const result = await window.electron.invoke('search-gifs', {
-        query: searchQuery,
-        folders: folderId ? [folderId] : undefined,
-        sortBy
-      })
+      let result
+      if (folderId === 'all' || !folderId) {
+        result = await window.electron.invoke('search-gifs', {
+          query: searchQuery,
+          sortBy
+        })
+      } else if (folderId === 'favorites') {
+        result = await window.electron.invoke('search-gifs', {
+          query: searchQuery,
+          sortBy,
+          isFavorite: true
+        })
+      } else {
+        result = await window.electron.invoke('get-gifs-in-folder', folderId, true)
+
+        result = { items: result }
+      }
       setGifs(result.items)
     } catch (error) {
       console.error('Failed to load GIFs:', error)
@@ -111,118 +145,100 @@ export function GifGrid({
     )
   }
 
-  // Button to delete all GIFs
-  const handleDeleteAllGifs = async () => {
-    if (window.confirm('Are you sure you want to delete ALL GIFs? This cannot be undone.')) {
-      await window.electron.invoke('delete-all-gifs')
-      await loadGifs()
-    }
-  }
-
   return (
-    <Box
-      style={{
-        position: 'relative',
-        flex: 1,
-        minHeight: 300,
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column'
-      }}
-    >
-      <Button
-        color="red"
-        variant="outline"
-        onClick={handleDeleteAllGifs}
-        style={{ margin: 8, alignSelf: 'flex-end', zIndex: 20 }}
-        leftSection={<IconTrash size={16} />}
-      >
-        Delete All GIFs
-      </Button>
-      <Dropzone
-        onDrop={handleDrop}
-        multiple
-        accept={{ 'image/gif': ['.gif'] }}
+    <GifGridContext.Provider value={{ folderId, loadGifs, handleFavoriteToggle }}>
+      <Box
         style={{
-          position: 'absolute',
-          inset: 0,
-          zIndex: 1,
-          borderRadius: 0,
+          position: 'relative',
+          flex: 1,
+          minHeight: 300,
           height: '100%',
-          width: '100%',
-          pointerEvents: 'auto',
           display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center'
+          flexDirection: 'column'
         }}
-        activateOnClick={false}
       >
-        {gifs.length === 0 ? (
-          <Stack
-            align="center"
-            justify="center"
-            style={{
-              flex: 1,
-              height: '100%',
-              width: '100%',
-              padding: '32px',
-              justifyContent: 'center',
-              alignItems: 'center',
-              position: 'relative',
-              zIndex: 10
-            }}
-          >
-            <IconPhoto size={64} stroke={1} />
-            <Text size="xl" fw={500}>
-              No GIFs found
-            </Text>
-            <Text size="sm" c="dimmed">
-              Try adjusting your search or add some GIFs to your library
-            </Text>
-            <Button
-              style={{ pointerEvents: 'auto', position: 'relative', zIndex: 20 }}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Select files
-            </Button>
-            <input
-              type="file"
-              accept="image/gif"
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleSelectFiles}
-              ref={fileInputRef}
-            />
-          </Stack>
-        ) : (
-          <Box p="md" style={{ flex: 1, position: 'relative', zIndex: 10 }}>
-            <Text size="xs" mb="md" c="dimmed">
-              Showing {gifs.length} GIF{gifs.length !== 1 ? 's' : ''}
-            </Text>
-            <Box
+        <Dropzone
+          onDrop={handleDrop}
+          multiple
+          accept={{ 'image/gif': ['.gif'] }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 1,
+            borderRadius: 0,
+            height: '100%',
+            width: '100%',
+            pointerEvents: 'auto',
+            display: 'flex',
+            flexDirection: 'column'
+          }}
+          activateOnClick={false}
+        >
+          {gifs.length === 0 ? (
+            <Stack
+              align="center"
+              justify="center"
               style={{
-                display: 'grid',
-                gridTemplateColumns:
-                  viewMode === 'grid' ? 'repeat(auto-fill, minmax(180px, 1fr))' : '1fr',
-                gap: '16px'
+                flex: 1,
+                height: '100%',
+                width: '100%',
+                padding: '32px',
+                justifyContent: 'center',
+                alignItems: 'center',
+                position: 'relative',
+                zIndex: 10
               }}
             >
-              {gifs.map((gif) => (
-                <GifCard
-                  key={gif.id}
-                  gif={gif}
-                  isSelected={selectedGifs.includes(gif.id)}
-                  viewMode={viewMode}
-                  onClick={(e) => handleGifClick(gif, e)}
-                  onDoubleClick={() => handleGifDoubleClick(gif)}
-                />
-              ))}
+              <IconPhoto size={64} stroke={1} />
+              <Text size="xl" fw={500}>
+                No GIFs found
+              </Text>
+              <Text size="sm" c="dimmed">
+                Try adjusting your search or add some GIFs to your library
+              </Text>
+              <Button
+                style={{ pointerEvents: 'auto', position: 'relative', zIndex: 20 }}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Select files
+              </Button>
+              <input
+                type="file"
+                accept="image/gif"
+                multiple
+                style={{ display: 'none' }}
+                onChange={handleSelectFiles}
+                ref={fileInputRef}
+              />
+            </Stack>
+          ) : (
+            <Box
+              p="md"
+              style={{ flex: 1, width: '100%', height: '100%', position: 'relative', zIndex: 10 }}
+            >
+              <Box style={{ display: 'flex', gap: '16px', width: '100%', height: '100%' }}>
+                {[0, 1, 2, 3].map((colIdx) => (
+                  <Stack key={colIdx} gap="xs" style={{ flex: 1 }}>
+                    {gifs
+                      .filter((_, i) => i % 4 === colIdx)
+                      .map((gif) => (
+                        <GifCard
+                          key={gif.id}
+                          gif={gif}
+                          isSelected={selectedGifs.includes(gif.id)}
+                          viewMode={viewMode}
+                          onClick={(e) => handleGifClick(gif, e)}
+                          onDoubleClick={() => handleGifDoubleClick(gif)}
+                        />
+                      ))}
+                  </Stack>
+                ))}
+              </Box>
             </Box>
-          </Box>
-        )}
-      </Dropzone>
-    </Box>
+          )}
+        </Dropzone>
+      </Box>
+    </GifGridContext.Provider>
   )
 }
 
@@ -235,6 +251,24 @@ interface GifCardProps {
 }
 
 function GifCard({ gif, isSelected, viewMode, onClick, onDoubleClick }: GifCardProps) {
+  const [isFavorite, setIsFavorite] = useState(gif.isFavorite)
+  useEffect(() => {
+    setIsFavorite(gif.isFavorite)
+  }, [gif.isFavorite])
+  const { folderId, loadGifs, handleFavoriteToggle } = React.useContext(GifGridContext)
+  const handleToggleFavorite = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    const newFav = !isFavorite
+
+    await window.electron.invoke('toggle-favorite', gif.id, gif.type)
+
+    setIsFavorite(newFav)
+    handleFavoriteToggle(gif.id, newFav)
+
+    if (typeof loadGifs === 'function') {
+      await loadGifs()
+    }
+  }
   const [opened, setOpened] = useState(false)
   const [anchorEl, setAnchorEl] = useState<{ x: number; y: number } | null>(null)
 
@@ -244,82 +278,92 @@ function GifCard({ gif, isSelected, viewMode, onClick, onDoubleClick }: GifCardP
     setOpened(true)
   }
 
-  const thumbnailUrl =
-    gif.type === 'local' ? `local-file://${gif.thumbnailPath}` : gif.thumbnailUrl || gif.url
+  const getThumbnailUrl = (): string => {
+    switch (gif.type) {
+      case 'local': {
+        let normalizedPath = gif.thumbnailPath.replace(/\\/g, '/')
 
-  console.log('Loading thumbnail:', thumbnailUrl)
+        if (!/^[a-zA-Z]:\//.test(normalizedPath)) {
+          console.error('Invalid path format:', normalizedPath)
+          console.error('Original path:', gif.thumbnailPath)
+        }
+        const url = `local-file:///${normalizedPath}`
+
+        return url
+      }
+      case 'bookmark': {
+        return gif.thumbnailUrl || gif.url
+      }
+    }
+  }
+
+  let thumbnailUrl = getThumbnailUrl()
+  let gifUrl = ''
+  if (gif.type === 'local') {
+    const thumbPath = gif.thumbnailPath.replace(/\\/g, '/')
+    const gifPath = thumbPath.replace(/\/thumbnails\//, '/gifs/').replace(/\.[^.]+$/, '.gif')
+    gifUrl = `local-file:///${gifPath}`
+  } else {
+    gifUrl = gif.url
+  }
+
+  const [hovered, setHovered] = useState(false)
+  const [showGif, setShowGif] = useState(false)
+
+  useEffect(() => {
+    let timeout: any
+    if (hovered) {
+      timeout = setTimeout(() => setShowGif(true), 150)
+    } else {
+      setShowGif(false)
+    }
+    return () => clearTimeout(timeout)
+  }, [hovered])
 
   return (
     <>
-      <Card
+      <Paper
+        component="div"
         withBorder
-        padding="sm"
         radius="md"
+        className="gif-card"
         style={{
+          pointerEvents: 'auto',
+          position: 'relative',
+          padding: 0,
+          overflow: 'hidden',
           cursor: 'pointer',
-          backgroundColor: isSelected ? 'var(--mantine-color-blue-light)' : undefined,
-          borderColor: isSelected ? 'var(--mantine-color-blue-filled)' : undefined
+          background: isSelected ? '#ffe5b4' : undefined
         }}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
-        onContextMenu={handleContextMenu}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
       >
-        <Card.Section>
-          <AspectRatio ratio={16 / 9}>
-            <Image
-              src={thumbnailUrl}
-              alt={gif.title || 'GIF'}
-              onError={(e) => console.error('Image load error:', thumbnailUrl)}
-            />
-          </AspectRatio>
-          {gif.isFavorite && (
-            <Badge
-              size="sm"
-              variant="light"
-              color="yellow"
-              style={{ position: 'absolute', top: 4, right: 4 }}
-              leftSection={<IconStar size={12} />}
-            />
-          )}
-        </Card.Section>
-        <Stack gap="xs" mt="sm">
-          {gif.title && (
-            <Text size="sm" fw={500}>
-              {gif.title}
-            </Text>
-          )}
-          <Group gap="xs">
-            {gif.type === 'local' && (
-              <Text size="xs" c="dimmed">
-                {formatFileSize(gif.fileSize)}
-              </Text>
-            )}
-            {gif.timesUsed > 0 && (
-              <Group gap={4}>
-                <IconPointer size={10} />
-                <Text size="xs" c="dimmed">
-                  {gif.timesUsed}
-                </Text>
-              </Group>
-            )}
-          </Group>
-          {gif.tags.length > 0 && (
-            <Group gap={4}>
-              {gif.tags.slice(0, 3).map((tag) => (
-                <Badge key={tag} size="sm" variant="light">
-                  {tag}
-                </Badge>
-              ))}
-              {gif.tags.length > 3 && (
-                <Badge size="sm" variant="subtle">
-                  +{gif.tags.length - 3}
-                </Badge>
-              )}
-            </Group>
-          )}
-        </Stack>
-      </Card>
-
+        <img
+          src={showGif ? gifUrl : thumbnailUrl}
+          alt={gif.title || 'GIF'}
+          style={{
+            width: '100%',
+            height: 'auto',
+            display: 'block',
+            transition: 'opacity 0.4s',
+            opacity: 1,
+            zIndex: 1
+          }}
+          draggable={false}
+        />
+        <ActionIcon
+          variant="filled"
+          color="dark"
+          onClick={handleToggleFavorite}
+          title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+          style={{ pointerEvents: 'auto', position: 'absolute', top: 4, right: 4, zIndex: 3 }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {isFavorite ? <IconStarFilled color="orange" /> : <IconStar color="orange" />}
+        </ActionIcon>
+      </Paper>
       <GifContextMenu gif={gif} opened={opened} onClose={() => setOpened(false)} />
     </>
   )
@@ -338,7 +382,12 @@ function GifContextMenu({ gif, opened, onClose }: GifContextMenuProps) {
   }
 
   const handleCopyUrl = async () => {
-    const url = gif.type === 'local' ? `file://${gif.filePath}` : gif.url
+    let url = ''
+    if (gif.type === 'local') {
+      url = `file://${gif.filePath}`
+    } else if (gif.type === 'bookmark') {
+      url = gif.url
+    }
     await navigator.clipboard.writeText(url)
     onClose()
   }

@@ -1,0 +1,20 @@
+.gif-grid-container {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.gif-card {
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+  background: #fff;
+  border-radius: 8px;
+  overflow: hidden;
+  transition: box-shadow 0.2s;
+}
+
+.gif-card img {
+  width: 100%;
+  height: auto;
+  display: block;
+}

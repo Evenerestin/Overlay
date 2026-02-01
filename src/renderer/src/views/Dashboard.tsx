@@ -119,31 +119,6 @@ export default function Dashboard(): React.JSX.Element {
           <DetailsPanel selectedGifs={selectedGifs} onClose={() => setShowDetails(false)} />
         )}
       </Flex>
-
-      {selectedGifs.length > 0 && (
-        <Paper withBorder p="sm">
-          <Group gap="md">
-            <span style={{ fontSize: '14px', fontWeight: 'bold' }}>
-              {selectedGifs.length} selected
-            </span>
-            <Button size="sm" variant="outline" leftSection={<IconFolderPlus size={16} />}>
-              Add to Folder
-            </Button>
-            <Button size="sm" variant="outline" leftSection={<IconTag size={16} />}>
-              Add Tags
-            </Button>
-            <Button size="sm" variant="outline" leftSection={<IconStar size={16} />}>
-              Favorite
-            </Button>
-            <Button size="sm" variant="outline" color="red" leftSection={<IconTrash size={16} />}>
-              Delete
-            </Button>
-            <Button size="sm" variant="subtle" onClick={() => setSelectedGifs([])}>
-              Clear
-            </Button>
-          </Group>
-        </Paper>
-      )}
     </Box>
   )
 }

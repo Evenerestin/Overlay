@@ -2,10 +2,6 @@
  * Shared TypeScript types for Discord GIF Manager
  */
 
-// ============================================
-// FOLDER TYPES
-// ============================================
-
 export interface Folder {
   id: string
   name: string
@@ -44,10 +40,6 @@ export const SYSTEM_FOLDERS = {
   RECENT: { id: 'recent', name: 'Recent', icon: 'clock' },
   UNORGANIZED: { id: 'unorganized', name: 'Unsorted', icon: 'inbox' }
 } as const
-
-// ============================================
-// GIF TYPES
-// ============================================
 
 export type GifType = 'local' | 'bookmark'
 
@@ -91,10 +83,6 @@ export interface GifFolderAssignment {
   assignedAt: Date
 }
 
-// ============================================
-// SEARCH & FILTER TYPES
-// ============================================
-
 export interface SearchOptions {
   query: string
   folders?: string[]
@@ -116,10 +104,6 @@ export interface SearchResult {
     folders: { folderId: string; count: number }[]
   }
 }
-
-// ============================================
-// FOLDER OPERATIONS
-// ============================================
 
 export interface CreateFolderOptions {
   name: string
@@ -145,10 +129,6 @@ export interface FolderStats {
   popularTags: { tag: string; count: number }[]
   averageUseCount: number
 }
-
-// ============================================
-// FOLDER TEMPLATES
-// ============================================
 
 export interface FolderTemplate {
   name: string
@@ -201,10 +181,6 @@ export const FOLDER_TEMPLATES: Record<string, FolderTemplate> = {
   }
 }
 
-// ============================================
-// DISCORD INTEGRATION
-// ============================================
-
 export type SendMethod = 'auto' | 'clipboard' | 'webhook'
 
 export interface DiscordConfig {
@@ -219,10 +195,6 @@ export interface SendResult {
   error?: string
 }
 
-// ============================================
-// UI STATE
-// ============================================
-
 export interface AppState {
   currentFolder: string | null
   selectedGifs: string[]
@@ -233,10 +205,6 @@ export interface AppState {
   expandedFolders: Set<string>
 }
 
-// ============================================
-// ANALYTICS
-// ============================================
-
 export interface AnalyticsEvent {
   action: 'gif_sent' | 'gif_added' | 'folder_created' | 'search_performed'
   gifId?: string
@@ -246,10 +214,6 @@ export interface AnalyticsEvent {
   method?: SendMethod
   timestamp: Date
 }
-
-// ============================================
-// EXPORT/IMPORT
-// ============================================
 
 export interface FolderExport {
   folder: Folder

@@ -121,6 +121,25 @@ export class FolderManager {
   }
 
   /**
+   * Empty folder (remove all GIF assignments but keep the folder)
+   */
+  async emptyFolder(id: string): Promise<void> {
+    // Check if it's a system folder
+    if (Object.values(SYSTEM_FOLDERS).some((f) => f.id === id)) {
+      throw new Error('Cannot empty system folders')
+    }
+
+    this.db.transaction(() => {
+      // Unassign GIFs from folder (move to unassigned)
+      this.db.run('UPDATE local_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
+      this.db.run('UPDATE bookmarked_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
+
+      // Delete folder assignments
+      this.db.run('DELETE FROM gif_folder_assignments WHERE folder_id = ?', [id])
+    })
+  }
+
+  /**
    * Move folder to new parent
    */
   async moveFolder(id: string, newParentId: string | null): Promise<void> {

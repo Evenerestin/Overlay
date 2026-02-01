@@ -11,10 +11,7 @@ import Dashboard from './views/Dashboard'
 import Overlay from './views/Overlay'
 
 function App(): React.JSX.Element {
-  // Detect if running in overlay mode
   const isOverlay = window.location.hash === '#overlay'
-
-  // Render the appropriate view based on mode
   return <DndProvider backend={HTML5Backend}>{isOverlay ? <Overlay /> : <Dashboard />}</DndProvider>
 }
 

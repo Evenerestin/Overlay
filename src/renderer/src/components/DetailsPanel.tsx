@@ -57,7 +57,7 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
 
   if (selectedGifs.length === 0) {
     return (
-      <Paper withBorder style={{ width: 320, padding: '32px' }}>
+      <Paper withBorder style={{ width: 400, padding: '32px' }}>
         <Stack align="center" justify="center" gap="md">
           <IconInfoCircle size={48} stroke={1} />
           <Text size="sm">Select a GIF to view details</Text>
@@ -68,7 +68,7 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
 
   if (selectedGifs.length > 1) {
     return (
-      <Paper withBorder style={{ width: 320 }}>
+      <Paper withBorder style={{ width: 400 }}>
         <Group p="md" justify="space-between">
           <Text size="lg" fw={500}>
             Multiple Selection
@@ -100,7 +100,7 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
       <Paper
         withBorder
         style={{
-          width: 320,
+          width: 400,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -118,7 +118,7 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
   return (
     <Paper
       withBorder
-      style={{ width: 320, display: 'flex', flexDirection: 'column', overflow: 'auto' }}
+      style={{ width: 400, display: 'flex', flexDirection: 'column', overflow: 'auto' }}
     >
       <Group p="md" justify="space-between">
         <Text size="lg" fw={500}>

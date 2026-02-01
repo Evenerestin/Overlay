@@ -1,7 +1,3 @@
-/**
- * IPC Handlers - Electron main process handlers for renderer communication
- */
-
 import { ipcMain } from 'electron'
 import { BookmarkedGif, LocalGif } from '../shared/types'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
@@ -15,9 +11,6 @@ let gifOrganizer: GifOrganizer
 let smartFolderManager: SmartFolderManager
 let enhancedSearch: EnhancedSearch
 
-/**
- * Initialize all services
- */
 export async function initializeServices() {
   await initializeDatabase()
 
@@ -29,14 +22,8 @@ export async function initializeServices() {
   console.log('Services initialized')
 }
 
-/**
- * Register all IPC handlers
- */
 export function registerIpcHandlers() {
-  // ============================================
-  // FOLDER OPERATIONS
-  // ============================================
-
+  // ======================================================================== Folder
   ipcMain.handle('get-folder-tree', async () => {
     return folderManager.getFolderTree()
   })
@@ -53,6 +40,10 @@ export function registerIpcHandlers() {
     return await folderManager.deleteFolder(id, deleteGifs)
   })
 
+  ipcMain.handle('empty-folder', async (_, id) => {
+    return await folderManager.emptyFolder(id)
+  })
+
   ipcMain.handle('move-folder', async (_, id, newParentId) => {
     return await folderManager.moveFolder(id, newParentId)
   })
@@ -65,14 +56,11 @@ export function registerIpcHandlers() {
     return await folderManager.updateFolder(id, { name: newName })
   })
 
-  // ============================================
-  // GIF OPERATIONS
-  // ============================================
+  // ======================================================================== GIFs
 
   ipcMain.handle('add-local-gif', async (_, options) => {
     const { fileName, fileData, folderId } = options
 
-    // Write buffer to temp file
     const { tmpdir } = require('os')
     const { join } = require('path')
     const { writeFileSync } = require('fs')
@@ -80,13 +68,11 @@ export function registerIpcHandlers() {
 
     writeFileSync(tempPath, Buffer.from(fileData))
 
-    // Add the GIF from temp path
     const result = await gifOrganizer.addLocalGif({
       filePath: tempPath,
       folderId
     })
 
-    // Clean up temp file
     const { unlinkSync } = require('fs')
     try {
       unlinkSync(tempPath)
@@ -144,7 +130,6 @@ export function registerIpcHandlers() {
   })
 
   ipcMain.handle('get-gif-details', async (_, gifId) => {
-    // Try local first, then bookmark
     let gif: LocalGif | BookmarkedGif | null = gifOrganizer.getLocalGif(gifId)
     let type: 'local' | 'bookmark' = 'local'
 
@@ -161,9 +146,7 @@ export function registerIpcHandlers() {
     return { gif, folders }
   })
 
-  // ============================================
-  // SEARCH
-  // ============================================
+  // ======================================================================== Search
 
   ipcMain.handle('search-gifs', async (_, options) => {
     return await enhancedSearch.search(options)
@@ -178,9 +161,7 @@ export function registerIpcHandlers() {
     return enhancedSearch.getSuggestedTags(input)
   })
 
-  // ============================================
-  // SMART FOLDERS
-  // ============================================
+  // ======================================================================== Smart Folders
 
   ipcMain.handle('create-smart-folder', async (_, folderId, rules) => {
     return await smartFolderManager.createSmartFolder(folderId, rules)
@@ -194,15 +175,11 @@ export function registerIpcHandlers() {
     return await smartFolderManager.refreshAllSmartFolders()
   })
 
-  // ============================================
-  // DISCORD INTEGRATION (placeholder)
-  // ============================================
+  // ======================================================================== Utility
 
   ipcMain.handle('send-gif', async (_, gifId) => {
-    // TODO: Implement Discord sending
     console.log('Sending GIF:', gifId)
 
-    // Try local first
     let gif: LocalGif | BookmarkedGif | null = gifOrganizer.getLocalGif(gifId)
     let type: 'local' | 'bookmark' = 'local'
 
@@ -220,13 +197,10 @@ export function registerIpcHandlers() {
   })
 
   ipcMain.handle('check-discord-status', async () => {
-    // TODO: Implement Discord window detection
     return 'Not Connected'
   })
 
-  // ============================================
-  // UTILITY
-  // ============================================
+  // ======================================================================== Misc
 
   ipcMain.handle('get-database-stats', async () => {
     return getDatabaseManager().getStats()
@@ -234,7 +208,6 @@ export function registerIpcHandlers() {
 
   ipcMain.handle('open-settings', async () => {
     console.log('Opening settings...')
-    // TODO: Implement settings window
   })
 
   ipcMain.handle('open-in-explorer', async (_, filePath) => {
@@ -242,7 +215,6 @@ export function registerIpcHandlers() {
     shell.showItemInFolder(filePath)
   })
 
-  // Delete all GIFs (local and bookmarks) in a single transaction
   ipcMain.handle('delete-all-gifs', async () => {
     await gifOrganizer.deleteAllGifs()
     return { success: true }

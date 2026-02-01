@@ -1,7 +1,8 @@
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
-import { app, BrowserWindow, globalShortcut, ipcMain, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, net, protocol, screen, shell } from 'electron'
+import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
-import { join } from 'path'
+import path, { join } from 'path'
 import icon from '../../resources/icon.png?asset'
 import { closeDatabase } from './database/Database'
 import { initializeServices, registerIpcHandlers } from './ipcHandlers'
@@ -9,8 +10,20 @@ import { initializeServices, registerIpcHandlers } from './ipcHandlers'
 let mainWindow: BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'local-file',
+    privileges: {
+      secure: true,
+      supportFetchAPI: true,
+      bypassCSP: true,
+      stream: true,
+      standard: true
+    }
+  }
+])
+
 function createWindow(): void {
-  // Create the browser window.
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -33,8 +46,6 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -50,14 +61,14 @@ function createOverlayWindow(): void {
     height,
     show: false,
     frame: false,
-    transparent: false,
+    transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
     movable: false,
     fullscreen: false,
     hasShadow: false,
-    backgroundColor: '#0f172a',
+
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -66,11 +77,9 @@ function createOverlayWindow(): void {
     }
   })
 
-  // Make window click-through for areas without content
   overlayWindow.setIgnoreMouseEvents(false)
 
   overlayWindow.on('blur', () => {
-    // Hide overlay when it loses focus
     if (overlayWindow && !overlayWindow.webContents.isDevToolsOpened()) {
       overlayWindow.hide()
     }
@@ -81,7 +90,6 @@ function createOverlayWindow(): void {
     return { action: 'deny' }
   })
 
-  // Load the same content but with overlay mode
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     overlayWindow.loadURL(process.env['ELECTRON_RENDERER_URL'] + '#overlay')
   } else {
@@ -105,47 +113,63 @@ function toggleOverlay(): void {
   }
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
-  // Register custom protocol to serve local files (use registerFileProtocol for <img> tags)
-  const { existsSync } = require('fs')
-  protocol.registerFileProtocol('local-file', (request, callback) => {
-    let filePath = decodeURIComponent(request.url.replace('local-file://', ''))
-    // Normalize to forward slashes for Electron
-    filePath = filePath.replace(/\\/g, '/')
-    let mimeType = ''
-    if (filePath.endsWith('.jpg') || filePath.endsWith('.jpeg')) {
-      mimeType = 'image/jpeg'
-    } else if (filePath.endsWith('.png')) {
-      mimeType = 'image/png'
-    } else if (filePath.endsWith('.gif')) {
-      mimeType = 'image/gif'
+  protocol.handle('local-file', async (request) => {
+    try {
+      let filePath = request.url
+
+      if (filePath.startsWith('local-file:///')) {
+        filePath = filePath.slice('local-file:///'.length)
+      } else if (filePath.startsWith('local-file://')) {
+        filePath = filePath.slice('local-file://'.length)
+      }
+      filePath = decodeURIComponent(filePath)
+
+      if (process.platform === 'win32') {
+        if (!/^[a-zA-Z]:/.test(filePath)) {
+          const match = filePath.match(/^([a-zA-Z])(\/|\\)/)
+          if (match) {
+            filePath = match[1].toUpperCase() + ':' + filePath.slice(1)
+          }
+        }
+
+        filePath = filePath.replace(/\\/g, '/')
+      }
+
+      const userDataPath = app.getPath('userData').replace(/\\/g, '/')
+      const normalizedPath = filePath.replace(/\\/g, '/')
+
+      if (!normalizedPath.startsWith(userDataPath)) {
+        console.error('[local-file] Security violation')
+        console.error('   Requested:', normalizedPath)
+        console.error('   Allowed:', userDataPath)
+        return new Response('Forbidden', { status: 403 })
+      }
+
+      const nativePath = process.platform === 'win32' ? filePath.replace(/\//g, '\\') : filePath
+
+      if (!existsSync(nativePath)) {
+        console.error('[local-file] File not found:', nativePath)
+        return new Response('Not Found', { status: 404 })
+      }
+      const fileUrl = `file:///${filePath}`
+
+      return net.fetch(fileUrl)
+    } catch (error) {
+      console.error('[local-file] Error:', error)
+      return new Response('Internal Server Error', { status: 500 })
     }
-    if (!existsSync(filePath)) {
-      console.error('[local-file protocol] File not found:', filePath)
-      callback({ error: -6 }) // FILE_NOT_FOUND
-      return
-    }
-    callback({ path: filePath, mimeType })
   })
 
-  // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // Initialize database and services
   await initializeServices()
   registerIpcHandlers()
 
-  // Register global shortcut for overlay (Ctrl+Shift+Space)
   const ret = globalShortcut.register('CommandOrControl+Shift+Space', () => {
     toggleOverlay()
   })
@@ -154,7 +178,6 @@ app.whenReady().then(async () => {
     console.log('Global shortcut registration failed')
   }
 
-  // IPC handlers for overlay
   ipcMain.on('toggle-overlay', () => {
     toggleOverlay()
   })
@@ -165,21 +188,16 @@ app.whenReady().then(async () => {
     }
   })
 
-  // IPC test
+
   ipcMain.on('ping', () => console.log('pong'))
 
   createWindow()
 
   app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
   closeDatabase()
   globalShortcut.unregisterAll()
@@ -189,9 +207,5 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
-  // Unregister all shortcuts
   globalShortcut.unregisterAll()
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.

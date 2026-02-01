@@ -1,10 +1,10 @@
 import {
   ActionIcon,
-  Group,
   Badge,
   Box,
   Button,
   Divider,
+  Group,
   Modal,
   Paper,
   Stack,
@@ -19,9 +19,11 @@ import {
   IconClock,
   IconFolder,
   IconFolderPlus,
+  IconFolderX,
   IconInfinity,
   IconLayoutGrid,
-  IconStar
+  IconStar,
+  IconTrash
 } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { useDrag, useDrop } from 'react-dnd'
@@ -29,8 +31,8 @@ import { Folder, FolderTreeNode, SYSTEM_FOLDERS } from '../../../shared/types'
 
 interface SidebarProps {
   currentFolderId: string | null
-  onFolderSelect: (folderId: string) => void
-  onCreateFolder: () => void
+  onFolderSelect: (folderId: string | null) => void
+  onCreateFolder?: () => void
 }
 
 export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: SidebarProps) {
@@ -277,7 +279,7 @@ interface FolderTreeItemProps {
   isExpanded: boolean
   isActive: boolean
   onToggle: (folderId: string) => void
-  onSelect: (folderId: string) => void
+  onSelect: (folderId: string | null) => void
   onMove: () => void
   currentFolderId: string | null
   expandedFolders: Set<string>
@@ -304,10 +306,10 @@ function FolderTreeItem({
 }: FolderTreeItemProps) {
   const theme = useMantineTheme()
   const hasChildren = node.children.length > 0
-  const color = isActive ? theme.colors.blue[6] : theme.colors.gray[6]
 
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState(node.folder.name)
+  const [hovered, setHovered] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -322,7 +324,6 @@ function FolderTreeItem({
     if (newName && newName !== node.folder.name) {
       try {
         await window.electron.invoke('rename-folder', node.folder.id, newName)
-        await onMove()
       } catch (error) {
         alert('Failed to rename folder: ' + error)
       }
@@ -362,10 +363,8 @@ function FolderTreeItem({
     accept: FOLDER_DND_TYPE,
     canDrop: (item: DragItem) => item.folderId !== node.folder.id,
     drop: async (item: DragItem) => {
-      // Move as sibling before this folder
       const parentId = depth === 0 ? null : node.folder.parentId
-      // Optionally pass position/index if supported
-      await window.electron.invoke('move-folder', item.folderId, parentId /*, position */)
+      await window.electron.invoke('move-folder', item.folderId, parentId)
       await onMove()
     },
     collect: (monitor) => ({
@@ -374,6 +373,8 @@ function FolderTreeItem({
     })
   })
 
+  const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [deleteLoading, setDeleteLoading] = useState(false)
   return (
     <Stack gap={0} style={{ paddingLeft: depth * 16 }}>
       <Box
@@ -388,79 +389,158 @@ function FolderTreeItem({
           transition: 'height 0.15s, background 0.15s, marginBottom 0.15s'
         }}
       />
-      <Button
-        ref={(el) => {
-          dragRef(el)
-          dropRef(el)
-        }}
-        fullWidth
-        variant={isActive ? 'light' : 'subtle'}
-        color={isActive ? 'blue' : 'gray'}
-        onClick={() => onSelect(node.folder.id)}
-        leftSection={
-          <Group gap={4}>
-            {hasChildren && (
-              <Box
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onToggle(node.folder.id)
-                }}
-                style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
-              >
-                {isExpanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
-              </Box>
-            )}
-            <IconFolder size={18} style={{ color }} />
-          </Group>
-        }
-        styles={{
-          inner: { justifyContent: 'flex-start' },
-          root: {
-            backgroundColor: isOver && canDrop ? theme.colors.blue[1] : undefined,
-            cursor: isDragging ? 'move' : 'pointer',
-            opacity: isDragging ? 0.5 : 1
-          }
-        }}
+      <Group
+        style={{ position: 'relative' }}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
       >
-        {editing ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              handleRename()
-            }}
-            style={{ width: '100%' }}
-          >
-            <TextInput
-              ref={inputRef}
-              value={editName}
-              onChange={(e) => setEditName(e.currentTarget.value)}
-              onBlur={() => {
-                setEditing(false)
-                setEditName(node.folder.name)
+        <Button
+          ref={(el) => {
+            dragRef(el)
+            dropRef(el)
+          }}
+          fullWidth
+          variant={isActive ? 'light' : 'subtle'}
+          color={isActive ? 'blue' : 'gray'}
+          onClick={() => onSelect(node.folder.id)}
+          leftSection={
+            <Group gap={4}>
+              {hasChildren && (
+                <Box
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggle(node.folder.id)
+                  }}
+                  style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                >
+                  {isExpanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+                </Box>
+              )}
+              <IconFolder size={18} />
+            </Group>
+          }
+          styles={{
+            inner: { justifyContent: 'flex-start' },
+            root: {
+              backgroundColor: isOver && canDrop ? theme.colors.blue[1] : undefined,
+              cursor: isDragging ? 'move' : 'pointer',
+              opacity: isDragging ? 0.5 : 1
+            }
+          }}
+        >
+          {editing ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                handleRename()
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
+              style={{ width: '100%' }}
+            >
+              <TextInput
+                ref={inputRef}
+                value={editName}
+                onChange={(e) => setEditName(e.currentTarget.value)}
+                onBlur={() => {
                   setEditing(false)
                   setEditName(node.folder.name)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditing(false)
+                    setEditName(node.folder.name)
+                  }
+                }}
+                size="xs"
+                styles={{ input: { padding: 2, paddingLeft: 6, minWidth: 40, maxWidth: 160 } }}
+                onClick={(e) => e.stopPropagation()}
+              />
+            </form>
+          ) : (
+            <Box
+              style={{ width: '100%', textAlign: 'left', cursor: 'inherit' }}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                setEditing(true)
+              }}
+            >
+              {node.folder.name}
+            </Box>
+          )}
+        </Button>
+        <Group
+          style={{
+            position: 'absolute',
+            right: 5,
+            top: '50%',
+            opacity: hovered ? 1 : 0,
+            transform: `translateY(-50%) ${hovered ? 'translateX(0)' : 'translateX(20px)'}`,
+            transition: 'opacity 0.3s, transform 0.3s'
+          }}
+        >
+          <ActionIcon size="md" variant="subtle" onClick={() => setShowDeleteModal(true)}>
+            <IconTrash size={16} />
+          </ActionIcon>
+        </Group>
+      </Group>
+      <Modal
+        opened={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        title={`Manage "${node.folder.name}"`}
+        centered
+        radius="md"
+      >
+        <Stack gap="sm">
+          <Text>What do you want to do with it?</Text>
+          <Group wrap="nowrap">
+            <Button
+              variant="light"
+              color="red"
+              loading={deleteLoading}
+              onClick={async () => {
+                try {
+                  setDeleteLoading(true)
+                  await window.electron.invoke('delete-folder', node.folder.id, true)
+                  setShowDeleteModal(false)
+                } catch (error) {
+                  console.error('Failed to delete folder:', error)
+                } finally {
+                  setDeleteLoading(false)
+                  setShowDeleteModal(false)
                 }
               }}
-              size="xs"
-              styles={{ input: { padding: 2, paddingLeft: 6, minWidth: 40, maxWidth: 160 } }}
-              onClick={(e) => e.stopPropagation()}
-            />
-          </form>
-        ) : (
-          <Box
-            style={{ width: '100%', textAlign: 'left', cursor: 'inherit' }}
-            onDoubleClick={(e) => {
-              e.stopPropagation()
-              setEditing(true)
-            }}
-          >
-            {node.folder.name}
-          </Box>
-        )}
-      </Button>
+              leftSection={<IconTrash size={14} />}
+              fullWidth
+            >
+              Delete Folder
+            </Button>
+            <Button
+              variant="light"
+              color="red"
+              loading={deleteLoading}
+              onClick={async () => {
+                await onMove()
+                if (currentFolderId === node.folder.id && typeof onSelect === 'function') {
+                  onSelect(null)
+                }
+                try {
+                  setDeleteLoading(true)
+                  await window.electron.invoke('empty-folder', node.folder.id)
+                  setShowDeleteModal(false)
+                } catch (error) {
+                  console.error('Failed to empty folder:', error)
+                } finally {
+                  setDeleteLoading(false)
+                  setShowDeleteModal(false)
+                }
+              }}
+              leftSection={<IconFolderX size={14} />}
+              fullWidth
+            >
+              Empty Folder
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       {isExpanded && hasChildren && (
         <Stack gap={5} py="xs">
           {node.children.map((child) => (

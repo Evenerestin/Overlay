@@ -22,7 +22,6 @@ export class DatabaseManager {
     const userDataPath = app.getPath('userData')
     const dbDir = path.join(userDataPath, 'data')
 
-    // Ensure directory exists
     if (!fs.existsSync(dbDir)) {
       fs.mkdirSync(dbDir, { recursive: true })
     }
@@ -40,10 +39,8 @@ export class DatabaseManager {
     }
 
     try {
-      // Initialize sql.js
       this.SQL = await initSqlJs()
 
-      // Load existing database or create new one
       if (fs.existsSync(this.dbPath)) {
         const fileBuffer = fs.readFileSync(this.dbPath)
         this.db = new this.SQL.Database(fileBuffer)
@@ -53,12 +50,9 @@ export class DatabaseManager {
         console.log('Created new database')
       }
 
-      // Enable foreign keys
       this.db!.run('PRAGMA foreign_keys = ON')
-      // Create tables
       this.db!.run(CREATE_TABLES_SQL)
 
-      // Create indexes (run each separately)
       const indexStatements = CREATE_INDEXES_SQL.split(';').filter((s) => s.trim())
       for (const stmt of indexStatements) {
         if (stmt.trim()) {
@@ -66,19 +60,15 @@ export class DatabaseManager {
         }
       }
 
-      // Insert default data
       const insertStatements = INSERT_DEFAULT_DATA_SQL.split(';').filter((s) => s.trim())
       for (const stmt of insertStatements) {
         if (stmt.trim()) {
           try {
             this.db!.run(stmt)
-          } catch {
-            // Ignore duplicate key errors for default data
-          }
+          } catch {}
         }
       }
 
-      // Save to disk
       this.save()
 
       console.log('Database initialized successfully at:', this.dbPath)
@@ -129,7 +119,6 @@ export class DatabaseManager {
     db.run(sql, params)
     this.save()
 
-    // Get last insert id and changes
     const lastIdResult = db.exec('SELECT last_insert_rowid()')
     const lastId = (lastIdResult[0]?.values[0]?.[0] as number) || 0
     const changes = db.getRowsModified()
@@ -195,14 +184,31 @@ export class DatabaseManager {
    */
   transaction<T>(fn: () => T): T {
     const db = this.getDatabase()
-    db.run('BEGIN TRANSACTION')
+    let inTransaction = false
     try {
+      db.run('BEGIN IMMEDIATE TRANSACTION')
+      inTransaction = true
       const result = fn()
-      db.run('COMMIT')
+      try {
+        db.run('COMMIT')
+      } catch (commitError) {
+        if (!/no transaction is active/i.test(String(commitError))) {
+          throw commitError
+        }
+      }
+      inTransaction = false
       this.save()
       return result
     } catch (error) {
-      db.run('ROLLBACK')
+      if (inTransaction) {
+        try {
+          db.run('ROLLBACK')
+        } catch (rollbackError) {
+          if (!/no transaction is active/i.test(String(rollbackError))) {
+            console.error('Failed to rollback transaction:', rollbackError)
+          }
+        }
+      }
       throw error
     }
   }
@@ -236,7 +242,6 @@ export class DatabaseManager {
   }
 }
 
-// Singleton instance
 let dbManager: DatabaseManager | null = null
 
 export function getDatabaseManager(): DatabaseManager {
