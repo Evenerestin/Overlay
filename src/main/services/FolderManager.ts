@@ -1,7 +1,3 @@
-/**
- * FolderManager - Handles all folder operations
- */
-
 import { randomUUID } from 'crypto'
 import {
   CreateFolderOptions,
@@ -17,9 +13,6 @@ import { getDatabaseManager } from '../database/Database'
 export class FolderManager {
   private db = getDatabaseManager()
 
-  /**
-   * Create a new folder
-   */
   async createFolder(options: CreateFolderOptions): Promise<Folder> {
     const id = randomUUID()
     const now = new Date().toISOString()
@@ -42,9 +35,6 @@ export class FolderManager {
     return this.getFolder(id)!
   }
 
-  /**
-   * Get folder by ID
-   */
   getFolder(id: string): Folder | null {
     const row = this.db.get<any>('SELECT * FROM folders WHERE id = ?', [id])
 
@@ -53,9 +43,6 @@ export class FolderManager {
     return this.mapRowToFolder(row)
   }
 
-  /**
-   * Update folder
-   */
   async updateFolder(id: string, updates: UpdateFolderOptions): Promise<void> {
     const setClauses: string[] = []
     const values: any[] = []
@@ -89,61 +76,42 @@ export class FolderManager {
     this.db.run(`UPDATE folders SET ${setClauses.join(', ')} WHERE id = ?`, values)
   }
 
-  /**
-   * Delete folder (and optionally its GIFs)
-   */
   async deleteFolder(id: string, deleteGifs: boolean = false): Promise<void> {
-    // Check if it's a system folder
     if (Object.values(SYSTEM_FOLDERS).some((f) => f.id === id)) {
       throw new Error('Cannot delete system folders')
     }
 
     this.db.transaction(() => {
       if (deleteGifs) {
-        // Delete all GIFs in this folder
         this.db.run('DELETE FROM local_gifs WHERE folder_id = ?', [id])
         this.db.run('DELETE FROM bookmarked_gifs WHERE folder_id = ?', [id])
       } else {
-        // Just unassign GIFs from folder
         this.db.run('UPDATE local_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
         this.db.run('UPDATE bookmarked_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
       }
 
-      // Delete folder assignments
       this.db.run('DELETE FROM gif_folder_assignments WHERE folder_id = ?', [id])
 
-      // Delete smart folder rules if exists
       this.db.run('DELETE FROM smart_folders WHERE folder_id = ?', [id])
 
-      // Delete the folder (cascade will handle children)
       this.db.run('DELETE FROM folders WHERE id = ?', [id])
     })
   }
 
-  /**
-   * Empty folder (remove all GIF assignments but keep the folder)
-   */
   async emptyFolder(id: string): Promise<void> {
-    // Check if it's a system folder
     if (Object.values(SYSTEM_FOLDERS).some((f) => f.id === id)) {
       throw new Error('Cannot empty system folders')
     }
 
     this.db.transaction(() => {
-      // Unassign GIFs from folder (move to unassigned)
       this.db.run('UPDATE local_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
       this.db.run('UPDATE bookmarked_gifs SET folder_id = NULL WHERE folder_id = ?', [id])
 
-      // Delete folder assignments
       this.db.run('DELETE FROM gif_folder_assignments WHERE folder_id = ?', [id])
     })
   }
 
-  /**
-   * Move folder to new parent
-   */
   async moveFolder(id: string, newParentId: string | null): Promise<void> {
-    // Prevent circular references
     if (newParentId && (await this.isDescendant(newParentId, id))) {
       throw new Error('Cannot move folder into its own descendant')
     }
@@ -154,9 +122,6 @@ export class FolderManager {
     ])
   }
 
-  /**
-   * Check if potentialDescendant is a descendant of ancestor
-   */
   async isDescendant(potentialDescendant: string, ancestor: string): Promise<boolean> {
     let currentId: string | null = potentialDescendant
 
@@ -174,9 +139,6 @@ export class FolderManager {
     return false
   }
 
-  /**
-   * Get folder path (breadcrumb)
-   */
   async getFolderPath(folderId: string): Promise<string[]> {
     const path: string[] = []
     let currentId: string | null = folderId
@@ -195,9 +157,6 @@ export class FolderManager {
     return path
   }
 
-  /**
-   * Get all root folders (no parent)
-   */
   getRootFolders(): Folder[] {
     const rows = this.db.all<any>(
       'SELECT * FROM folders WHERE parent_id IS NULL ORDER BY position, name'
@@ -206,9 +165,6 @@ export class FolderManager {
     return rows.map(this.mapRowToFolder)
   }
 
-  /**
-   * Get children of a folder
-   */
   getChildFolders(parentId: string): Folder[] {
     const rows = this.db.all<any>(
       'SELECT * FROM folders WHERE parent_id = ? ORDER BY position, name',
@@ -218,17 +174,11 @@ export class FolderManager {
     return rows.map(this.mapRowToFolder)
   }
 
-  /**
-   * Get complete folder tree
-   */
   getFolderTree(): FolderTreeNode[] {
     const rootFolders = this.getRootFolders()
     return rootFolders.map((folder) => this.buildTreeNode(folder))
   }
 
-  /**
-   * Build tree node recursively
-   */
   private buildTreeNode(folder: Folder): FolderTreeNode {
     const children = this.getChildFolders(folder.id)
     const gifCount = this.getGifCount(folder.id)
@@ -241,11 +191,7 @@ export class FolderManager {
     }
   }
 
-  /**
-   * Get number of GIFs in folder (direct only, not recursive)
-   */
   getGifCount(folderId: string): number {
-    // System folders have special logic
     if (folderId === 'all') {
       const local = this.db.get<{ count: number }>('SELECT COUNT(*) as count FROM local_gifs')
       const bookmarked = this.db.get<{ count: number }>(
@@ -287,7 +233,6 @@ export class FolderManager {
       return (local?.count || 0) + (bookmarked?.count || 0)
     }
 
-    // Regular folders: count direct assignments
     const result = this.db.get<{ count: number }>(
       `SELECT COUNT(*) as count FROM gif_folder_assignments WHERE folder_id = ?`,
       [folderId]
@@ -296,11 +241,7 @@ export class FolderManager {
     return result?.count || 0
   }
 
-  /**
-   * Get folder statistics
-   */
   async getFolderStats(folderId: string): Promise<FolderStats> {
-    // This is a placeholder - will be implemented with GifOrganizer
     return {
       totalGifs: this.getGifCount(folderId),
       totalSize: 0,
@@ -311,9 +252,6 @@ export class FolderManager {
     }
   }
 
-  /**
-   * Duplicate folder structure (without GIFs)
-   */
   async duplicateFolder(folderId: string): Promise<Folder> {
     const original = this.getFolder(folderId)
     if (!original) throw new Error('Folder not found')
@@ -325,7 +263,6 @@ export class FolderManager {
       icon: original.icon
     })
 
-    // Recursively duplicate children
     const children = this.getChildFolders(folderId)
     for (const child of children) {
       await this.duplicateFolderRecursive(child.id, newFolder.id)
@@ -351,9 +288,6 @@ export class FolderManager {
     }
   }
 
-  /**
-   * Get all empty folders
-   */
   getEmptyFolders(): Folder[] {
     const allFolders = this.db.all<any>('SELECT * FROM folders')
     return allFolders.map(this.mapRowToFolder).filter((folder) => {
@@ -362,9 +296,6 @@ export class FolderManager {
     })
   }
 
-  /**
-   * Map database row to Folder object
-   */
   private mapRowToFolder(row: any): Folder {
     return {
       id: row.id,

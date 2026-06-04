@@ -1,7 +1,3 @@
-/**
- * Database connection and initialization using sql.js (pure JavaScript SQLite)
- */
-
 import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -29,9 +25,6 @@ export class DatabaseManager {
     this.dbPath = path.join(dbDir, 'gifs.db')
   }
 
-  /**
-   * Initialize database connection and create tables
-   */
   async initialize(): Promise<void> {
     if (this.db) {
       console.warn('Database already initialized')
@@ -78,9 +71,6 @@ export class DatabaseManager {
     }
   }
 
-  /**
-   * Get database instance
-   */
   getDatabase(): SqlJsDatabase {
     if (!this.db) {
       throw new Error('Database not initialized. Call initialize() first.')
@@ -88,9 +78,6 @@ export class DatabaseManager {
     return this.db
   }
 
-  /**
-   * Save database to disk
-   */
   save(): void {
     if (!this.db) return
 
@@ -99,9 +86,6 @@ export class DatabaseManager {
     fs.writeFileSync(this.dbPath, buffer)
   }
 
-  /**
-   * Close database connection
-   */
   close(): void {
     if (this.db) {
       this.save()
@@ -111,9 +95,6 @@ export class DatabaseManager {
     }
   }
 
-  /**
-   * Run a query with parameters (INSERT, UPDATE, DELETE)
-   */
   run(sql: string, params?: any[]): RunResult {
     const db = this.getDatabase()
     db.run(sql, params)
@@ -126,9 +107,6 @@ export class DatabaseManager {
     return { changes, lastInsertRowid: lastId }
   }
 
-  /**
-   * Get a single row
-   */
   get<T = any>(sql: string, params?: any[]): T | undefined {
     const db = this.getDatabase()
     const stmt = db.prepare(sql)
@@ -152,9 +130,6 @@ export class DatabaseManager {
     return undefined
   }
 
-  /**
-   * Get multiple rows
-   */
   all<T = any>(sql: string, params?: any[]): T[] {
     const db = this.getDatabase()
     const stmt = db.prepare(sql)
@@ -179,9 +154,6 @@ export class DatabaseManager {
     return results
   }
 
-  /**
-   * Execute a transaction
-   */
   transaction<T>(fn: () => T): T {
     const db = this.getDatabase()
     let inTransaction = false
@@ -213,9 +185,6 @@ export class DatabaseManager {
     }
   }
 
-  /**
-   * Backup database
-   */
   async backup(destinationPath: string): Promise<void> {
     if (!this.db) throw new Error('Database not initialized')
 
@@ -225,9 +194,6 @@ export class DatabaseManager {
     console.log('Database backed up to:', destinationPath)
   }
 
-  /**
-   * Get database statistics
-   */
   getStats() {
     return {
       path: this.dbPath,

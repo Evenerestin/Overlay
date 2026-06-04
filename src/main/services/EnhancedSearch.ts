@@ -1,6 +1,3 @@
-/**
- * EnhancedSearch - Search with folder filtering, tags, and fuzzy matching
- */
 
 import Fuse from 'fuse.js'
 import { GifItem, SearchOptions, SearchResult } from '../../shared/types'
@@ -15,33 +12,24 @@ export class EnhancedSearch {
     this.gifOrganizer = gifOrganizer
   }
 
-  /**
-   * Main search function
-   */
+
   async search(options: SearchOptions): Promise<SearchResult> {
     let gifs: GifItem[] = []
 
-    // Step 1: Get base set of GIFs based on type and folder filters
     if (options.folders && options.folders.length > 0) {
-      // Search in specific folders
       gifs = this.getGifsInFolders(options.folders)
     } else {
-      // Search all GIFs
       gifs = this.gifOrganizer.getAllGifs()
     }
 
-    // Step 2: Apply filters
     gifs = this.applyFilters(gifs, options)
 
-    // Step 3: Apply text search with fuzzy matching
     if (options.query && options.query.trim()) {
       gifs = this.fuzzySearch(gifs, options.query)
     }
 
-    // Step 4: Sort results
     gifs = this.sortResults(gifs, options.sortBy || 'relevance', options.sortOrder || 'desc')
 
-    // Step 5: Calculate facets (for UI filters)
     const facets = this.calculateFacets(gifs)
 
     return {
@@ -51,9 +39,6 @@ export class EnhancedSearch {
     }
   }
 
-  /**
-   * Get GIFs in specific folders
-   */
   private getGifsInFolders(folderIds: string[]): GifItem[] {
     const gifs: GifItem[] = []
 
@@ -62,7 +47,6 @@ export class EnhancedSearch {
       gifs.push(...folderGifs)
     }
 
-    // Remove duplicates (GIFs can be in multiple folders)
     const uniqueGifs = new Map<string, GifItem>()
     for (const gif of gifs) {
       uniqueGifs.set(gif.id, gif)
@@ -71,23 +55,17 @@ export class EnhancedSearch {
     return Array.from(uniqueGifs.values())
   }
 
-  /**
-   * Apply filters to GIF list
-   */
   private applyFilters(gifs: GifItem[], options: SearchOptions): GifItem[] {
     let filtered = [...gifs]
 
-    // Filter by type
     if (options.type && options.type !== 'all') {
       filtered = filtered.filter((gif) => gif.type === options.type)
     }
 
-    // Filter by favorite
     if (options.isFavorite !== undefined) {
       filtered = filtered.filter((gif) => gif.isFavorite === options.isFavorite)
     }
 
-    // Filter by included tags (OR logic)
     if (options.includeTags && options.includeTags.length > 0) {
       filtered = filtered.filter((gif) =>
         options.includeTags!.some((tag) =>
@@ -96,7 +74,6 @@ export class EnhancedSearch {
       )
     }
 
-    // Filter by excluded tags (NOT logic)
     if (options.excludeTags && options.excludeTags.length > 0) {
       filtered = filtered.filter(
         (gif) =>
@@ -106,7 +83,6 @@ export class EnhancedSearch {
       )
     }
 
-    // Filter by minimum usage
     if (options.minUsage !== undefined) {
       filtered = filtered.filter((gif) => gif.timesUsed >= options.minUsage!)
     }
@@ -119,9 +95,6 @@ export class EnhancedSearch {
     return filtered
   }
 
-  /**
-   * Fuzzy search using Fuse.js
-   */
   private fuzzySearch(gifs: GifItem[], query: string): GifItem[] {
     const fuse = new Fuse(gifs, {
       keys: [
@@ -138,9 +111,6 @@ export class EnhancedSearch {
     return results.map((result) => result.item)
   }
 
-  /**
-   * Sort results
-   */
   private sortResults(
     gifs: GifItem[],
     sortBy: SearchOptions['sortBy'],
@@ -175,7 +145,6 @@ export class EnhancedSearch {
 
       case 'relevance':
       default:
-        // Keep fuzzy search order
         break
     }
 
@@ -186,11 +155,7 @@ export class EnhancedSearch {
     return sorted
   }
 
-  /**
-   * Calculate facets for filtering UI
-   */
   private calculateFacets(gifs: GifItem[]) {
-    // Count tags
     const tagCounts = new Map<string, number>()
     for (const gif of gifs) {
       for (const tag of gif.tags) {
@@ -201,9 +166,8 @@ export class EnhancedSearch {
     const tags = Array.from(tagCounts.entries())
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count)
-      .slice(0, 20) // Top 20 tags
+      .slice(0, 20)
 
-    // Count folders
     const folderCounts = new Map<string, number>()
     for (const gif of gifs) {
       if (gif.folderId) {
@@ -219,9 +183,6 @@ export class EnhancedSearch {
     return { tags, folders }
   }
 
-  /**
-   * Search in current folder only
-   */
   async searchInFolder(folderId: string, query: string): Promise<GifItem[]> {
     const result = await this.search({
       query,
@@ -230,9 +191,6 @@ export class EnhancedSearch {
     return result.items
   }
 
-  /**
-   * Search in current folder + subfolders
-   */
   async searchInFolderRecursive(folderId: string, query: string): Promise<GifItem[]> {
     const folderIds = await this.getAllDescendantFolders(folderId)
     folderIds.push(folderId)
@@ -244,9 +202,6 @@ export class EnhancedSearch {
     return result.items
   }
 
-  /**
-   * Get all descendant folder IDs
-   */
   private async getAllDescendantFolders(folderId: string): Promise<string[]> {
     const descendants: string[] = []
 
@@ -263,14 +218,11 @@ export class EnhancedSearch {
     return descendants
   }
 
-  /**
-   * Get suggested tags based on input
-   */
   getSuggestedTags(input: string): string[] {
     const allTags = this.getAllTags()
 
     if (!input) {
-      return allTags.slice(0, 10) // Return top 10
+      return allTags.slice(0, 10)
     }
 
     const filtered = allTags.filter((tag) => tag.toLowerCase().includes(input.toLowerCase()))
@@ -278,9 +230,6 @@ export class EnhancedSearch {
     return filtered.slice(0, 10)
   }
 
-  /**
-   * Get all unique tags from all GIFs
-   */
   private getAllTags(): string[] {
     const tags = new Set<string>()
 
