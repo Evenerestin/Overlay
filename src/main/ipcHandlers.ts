@@ -1,9 +1,11 @@
 import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
-import { BookmarkedGif, LocalGif } from '../shared/types'
+import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from '../shared/types'
+import { MODEL_ID } from './ai/constants'
 import { getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
 import { EmbeddingStore } from './ai/EmbeddingStore'
+import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
 import { ipcSchemas } from './ipc-schemas'
@@ -17,6 +19,7 @@ import { SettingsManager } from './services/SettingsManager'
 let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
 let embeddingIndexer: EmbeddingIndexer
+let embeddingStore: EmbeddingStore
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
 let mainWindowGetter: () => BrowserWindow | null = () => null
@@ -33,7 +36,7 @@ export async function initializeServices() {
   gifOrganizer = new GifOrganizer()
   settingsManager = new SettingsManager()
   const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
-  const embeddingStore = new EmbeddingStore()
+  embeddingStore = new EmbeddingStore()
   enhancedSearch = new EnhancedSearch(gifOrganizer, {
     store: embeddingStore,
     embedder: getEmbedder(),
@@ -338,6 +341,60 @@ export function registerIpcHandlers() {
       throw new Error('Semantic search is disabled')
     }
     embeddingIndexer.backfill()
+  })
+
+  handle('ai:find-duplicates', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    return findDuplicates(embeddingStore.getAllVectors(MODEL_ID))
+  })
+
+  handle('ai:suggest-folders', async (key) => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    const target = embeddingStore.getVector(key, MODEL_ID)
+    if (!target) return []
+
+    const vectors = new Map<string, Float32Array>()
+    for (const v of embeddingStore.getAllVectors(MODEL_ID)) {
+      vectors.set(`${v.key.type}:${v.key.id}`, v.vector)
+    }
+    const alreadyIn = new Set(gifOrganizer.getGifFolders(key.id, key.type))
+    const systemIds = new Set<string>(Object.values(SYSTEM_FOLDERS).map((f) => f.id))
+
+    const folderIds: string[] = []
+    const walk = (nodes: FolderTreeNode[]) => {
+      for (const node of nodes) {
+        const id = node.folder.id
+        if (!systemIds.has(id) && !alreadyIn.has(id)) folderIds.push(id)
+        walk(node.children)
+      }
+    }
+    walk(folderManager.getFolderTree())
+
+    const folders = folderIds.map((folderId) => ({
+      folderId,
+      members: gifOrganizer
+        .getGifsInFolder(folderId)
+        .filter((g) => !(g.id === key.id && g.type === key.type))
+        .map((g) => vectors.get(`${g.type}:${g.id}`))
+        .filter((v): v is Float32Array => v !== undefined)
+    }))
+    return suggestFolders(target, folders)
+  })
+
+  handle('ai:cluster-unsorted', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    const vectors = new Map<string, Float32Array>()
+    for (const v of embeddingStore.getAllVectors(MODEL_ID)) {
+      vectors.set(`${v.key.type}:${v.key.id}`, v.vector)
+    }
+    // getUnorganizedGifs is newest-first; clustering seeds from the oldest.
+    const unsorted = gifOrganizer.getUnorganizedGifs().reverse()
+    const vs: { key: GifKey; vector: Float32Array }[] = []
+    for (const g of unsorted) {
+      const vector = vectors.get(`${g.type}:${g.id}`)
+      if (vector) vs.push({ key: { id: g.id, type: g.type }, vector })
+    }
+    return clusterVectors(vs)
   })
 
   handle('choose-directory', async () => {

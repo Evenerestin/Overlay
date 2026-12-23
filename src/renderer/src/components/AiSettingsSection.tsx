@@ -1,6 +1,7 @@
 import { Button, Progress, Stack, Switch, Text } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import { AppSettings, IndexProgress } from '../../../shared/types'
+import { InsightsPanel } from './InsightsPanel'
 import { SectionLabel } from './SectionLabel'
 
 interface AiSettingsSectionProps {
@@ -14,6 +15,7 @@ export function AiSettingsSection({
 }: AiSettingsSectionProps): React.JSX.Element {
   const [progress, setProgress] = useState<IndexProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [duplicatesOpen, setDuplicatesOpen] = useState(false)
 
   useEffect(() => {
     window.api.ai
@@ -58,6 +60,14 @@ export function AiSettingsSection({
           <Button variant="light" onClick={handleReindex} disabled={running}>
             Przebuduj indeks
           </Button>
+          <Button variant="light" onClick={() => setDuplicatesOpen(true)} disabled={running}>
+            Znajdź duplikaty
+          </Button>
+          <InsightsPanel
+            opened={duplicatesOpen}
+            onClose={() => setDuplicatesOpen(false)}
+            mode="duplicates"
+          />
           {error && (
             <Text size="xs" c="red">
               {error}

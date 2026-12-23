@@ -96,5 +96,8 @@ export const ipcSchemas = {
   'delete-all-gifs': z.tuple([]),
   'get-main-window-maximized': z.tuple([]),
   'ai:index-status': z.tuple([]),
-  'ai:reindex': z.tuple([])
+  'ai:reindex': z.tuple([]),
+  'ai:find-duplicates': z.tuple([]),
+  'ai:suggest-folders': z.tuple([z.object({ id: z.string(), type: gifType })]),
+  'ai:cluster-unsorted': z.tuple([])
 } satisfies Record<IpcChannel, z.ZodTuple>

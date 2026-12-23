@@ -76,6 +76,10 @@ const api = {
   ai: {
     getIndexStatus: () => call('ai:index-status'),
     reindex: () => call('ai:reindex'),
+    findDuplicates: () => call('ai:find-duplicates'),
+    suggestFolders: (key: IpcChannels['ai:suggest-folders']['args'][0]) =>
+      call('ai:suggest-folders', key),
+    clusterUnsorted: () => call('ai:cluster-unsorted'),
     onIndexProgress: (callback: (progress: IndexProgress) => void) => {
       const listener = (_event: unknown, progress: IndexProgress) => callback(progress)
       ipcRenderer.on('ai:index-progress', listener)

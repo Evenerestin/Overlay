@@ -195,6 +195,9 @@ export interface AppSettings {
 /** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
 export type IndexProgress = { done: number; total: number; running: boolean }
 
+/** A folder that a gif's embedding resembles, with cosine similarity to the folder centroid. */
+export type FolderSuggestion = { folderId: string; score: number }
+
 export interface AppState {
   currentFolder: string | null
   selectedGifs: string[]

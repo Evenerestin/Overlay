@@ -4,8 +4,10 @@ import {
   CreateFolderOptions,
   DatabaseStats,
   Folder,
+  FolderSuggestion,
   FolderTreeNode,
   GifItem,
+  GifKey,
   GifType,
   IndexProgress,
   LocalGif,
@@ -85,6 +87,9 @@ export interface IpcChannels {
   'get-main-window-maximized': { args: []; result: boolean }
   'ai:index-status': { args: []; result: IndexProgress }
   'ai:reindex': { args: []; result: void }
+  'ai:find-duplicates': { args: []; result: GifKey[][] }
+  'ai:suggest-folders': { args: [GifKey]; result: FolderSuggestion[] }
+  'ai:cluster-unsorted': { args: []; result: GifKey[][] }
 }
 
 export type IpcChannel = keyof IpcChannels

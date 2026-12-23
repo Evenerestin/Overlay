@@ -29,7 +29,7 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useState } from 'react'
-import { Folder, GifItem, GifType } from '../../../shared/types'
+import { Folder, FolderTreeNode, GifItem, GifType } from '../../../shared/types'
 import { getDashboardGlassPanelStyle } from '../theme/glass'
 import { formatDate, formatFileSize } from '../utils/format'
 import { FolderPickerMenu } from './FolderPickerMenu'
@@ -63,6 +63,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const [tagModalOpen, setTagModalOpen] = useState(false)
   const [bulkTagModalOpen, setBulkTagModalOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
+  const [suggestions, setSuggestions] = useState<{ folderId: string; name: string }[]>([])
 
   const loadGifDetails = useCallback(async (gifId: string) => {
     const details = await window.api.gifs.getDetails(gifId)
@@ -78,6 +79,50 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
       setGif(null)
     }
   }, [selectedGifs, loadGifDetails])
+
+  const gifId = gif?.id
+  const gifKind = gif?.type
+  useEffect(() => {
+    // `folders` is a dependency so suggestions refresh after the gif is assigned somewhere.
+    void folders
+    if (!gifId || !gifKind) {
+      setSuggestions([])
+      return
+    }
+    let cancelled = false
+    const load = async () => {
+      try {
+        const settings = await window.api.system.getSettings()
+        if (!settings.semanticSearchEnabled) return setSuggestions([])
+        const [found, tree] = await Promise.all([
+          window.api.ai.suggestFolders({ id: gifId, type: gifKind }),
+          window.api.folders.getTree()
+        ])
+        const names = new Map<string, string>()
+        const walk = (nodes: FolderTreeNode[]) => {
+          for (const n of nodes) {
+            names.set(n.folder.id, n.folder.name)
+            walk(n.children)
+          }
+        }
+        walk(tree)
+        if (!cancelled) {
+          setSuggestions(
+            found.flatMap((s) => {
+              const name = names.get(s.folderId)
+              return name ? [{ folderId: s.folderId, name }] : []
+            })
+          )
+        }
+      } catch {
+        if (!cancelled) setSuggestions([])
+      }
+    }
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [gifId, gifKind, folders])
 
   if (selectedGifs.length === 0) {
     return (
@@ -339,6 +384,26 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
               Add to Folder
             </Button>
           </FolderPickerMenu>
+          {suggestions.length > 0 && (
+            <Box mt="xs">
+              <Text size="xs" c="dimmed" mb={4}>
+                Sugerowane foldery
+              </Text>
+              <Group gap={4}>
+                {suggestions.map((s) => (
+                  <Badge
+                    key={s.folderId}
+                    size="sm"
+                    variant="outline"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => handleAssignToFolder(s.folderId)}
+                  >
+                    {s.name}
+                  </Badge>
+                ))}
+              </Group>
+            </Box>
+          )}
         </Box>
 
         {/* Tags */}
