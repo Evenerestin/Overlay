@@ -1,7 +1,8 @@
-import type Anthropic from '@anthropic-ai/sdk'
+import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { z } from 'zod'
 import type { GifItem, TagSuggestion } from '../../shared/types'
+import log from '../logger'
 import type { GifOrganizer } from '../services/GifOrganizer'
 import { extractFrames, loadGifImage } from './frames'
 
@@ -21,7 +22,8 @@ const PROMPT =
   'Also write a one-sentence description (max 200 characters) of what happens in the GIF.'
 
 export interface AutoTaggerDeps {
-  client: Pick<Anthropic['messages'], 'parse'>
+  /** Only needed for suggest(); apply() makes no API call. */
+  client?: Pick<Anthropic['messages'], 'parse'>
   organizer: Pick<GifOrganizer, 'updateLocalGif' | 'updateBookmark'>
   loadImage?: (gif: GifItem) => Promise<Buffer>
   extractFrames?: (buf: Buffer, count: number) => Promise<Buffer[]>
@@ -45,35 +47,55 @@ export function normalizeTags(raw: unknown, existing: string[]): string[] {
   return result
 }
 
+/** Maps Anthropic SDK errors to user-facing Polish messages; other errors pass through. */
+export function friendlyApiError(error: unknown): Error {
+  if (error instanceof Anthropic.AuthenticationError) return new Error('Nieprawidłowy klucz API')
+  if (error instanceof Anthropic.RateLimitError) {
+    return new Error('Przekroczono limit zapytań, spróbuj później')
+  }
+  if (error instanceof Anthropic.APIError) return new Error(`Błąd API (status ${error.status})`)
+  return error instanceof Error ? error : new Error(String(error))
+}
+
 export class AutoTagger {
   constructor(private deps: AutoTaggerDeps) {}
 
-  async suggest(gif: GifItem): Promise<TagSuggestion> {
+  async suggest(gif: GifItem, options: { signal?: AbortSignal } = {}): Promise<TagSuggestion> {
     const load = this.deps.loadImage ?? ((g: GifItem) => loadGifImage(g))
     const extract = this.deps.extractFrames ?? extractFrames
     const frames = await extract(await load(gif), FRAME_COUNT)
 
-    const response = await this.deps.client.parse({
-      model: AUTO_TAG_MODEL,
-      max_tokens: 4096,
-      output_config: { format: zodOutputFormat(TagSchema), effort: 'low' },
-      messages: [
+    const client = this.deps.client
+    if (!client) throw new Error('Brak klucza API Anthropic — dodaj go w Ustawieniach → AI.')
+    const response = await client
+      .parse(
         {
-          role: 'user',
-          content: [
-            ...frames.map((f) => ({
-              type: 'image' as const,
-              source: {
-                type: 'base64' as const,
-                media_type: 'image/png' as const,
-                data: f.toString('base64')
-              }
-            })),
-            { type: 'text' as const, text: PROMPT }
+          model: AUTO_TAG_MODEL,
+          max_tokens: 4096,
+          output_config: { format: zodOutputFormat(TagSchema), effort: 'low' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                ...frames.map((f) => ({
+                  type: 'image' as const,
+                  source: {
+                    type: 'base64' as const,
+                    media_type: 'image/png' as const,
+                    data: f.toString('base64')
+                  }
+                })),
+                { type: 'text' as const, text: PROMPT }
+              ]
+            }
           ]
-        }
-      ]
-    })
+        },
+        { signal: options.signal }
+      )
+      .catch((error: unknown) => {
+        log.error('Anthropic auto-tag request failed:', error)
+        throw friendlyApiError(error)
+      })
 
     if (response.stop_reason === 'refusal') {
       throw new Error('Model odmówił opisania tego GIF-a.')

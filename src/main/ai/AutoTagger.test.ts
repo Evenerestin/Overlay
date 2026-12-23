@@ -1,6 +1,13 @@
+import Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it, vi } from 'vitest'
 import type { GifItem } from '../../shared/types'
-import { AUTO_TAG_MODEL, AutoTagger, type AutoTaggerDeps, normalizeTags } from './AutoTagger'
+import {
+  AUTO_TAG_MODEL,
+  AutoTagger,
+  type AutoTaggerDeps,
+  friendlyApiError,
+  normalizeTags
+} from './AutoTagger'
 
 const gif = {
   type: 'local',
@@ -90,5 +97,32 @@ describe('AutoTagger.apply', () => {
       aiDescription: 'desc'
     })
     expect(organizer.updateBookmark).not.toHaveBeenCalled()
+  })
+})
+
+describe('friendlyApiError', () => {
+  const headers = new Headers()
+  it('maps SDK error types to Polish messages', () => {
+    expect(friendlyApiError(new Anthropic.AuthenticationError(401, {}, 'x', headers)).message).toBe(
+      'Nieprawidłowy klucz API'
+    )
+    expect(friendlyApiError(new Anthropic.RateLimitError(429, {}, 'x', headers)).message).toBe(
+      'Przekroczono limit zapytań, spróbuj później'
+    )
+    expect(friendlyApiError(new Anthropic.InternalServerError(500, {}, 'x', headers)).message).toBe(
+      'Błąd API (status 500)'
+    )
+    const plain = new Error('other')
+    expect(friendlyApiError(plain)).toBe(plain)
+  })
+
+  it('suggest rethrows API errors as friendly ones and forwards signal', async () => {
+    const { tagger, parse } = makeTagger(null)
+    parse.mockRejectedValue(new Anthropic.AuthenticationError(401, {}, 'x', headers))
+    const ctrl = new AbortController()
+    await expect(tagger.suggest(gif, { signal: ctrl.signal })).rejects.toThrow(
+      'Nieprawidłowy klucz API'
+    )
+    expect(parse.mock.calls[0][1]).toEqual({ signal: ctrl.signal })
   })
 })

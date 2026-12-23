@@ -3,6 +3,7 @@ import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'e
 import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
 import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from '../shared/types'
 import { AutoTagger } from './ai/AutoTagger'
+import { AutoTagQueue } from './ai/AutoTagQueue'
 import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
 import { MODEL_ID } from './ai/constants'
 import { getEmbedder } from './ai/Embedder'
@@ -40,20 +41,20 @@ function findGif(key: GifKey): LocalGif | BookmarkedGif {
 }
 
 // Sequential auto-tag queue, separate from the embedding indexer so an API
-// failure (or slowness) never affects indexing or the add itself.
-let autoTagChain: Promise<void> = Promise.resolve()
-function enqueueAutoTag(key: GifKey): void {
-  if (!settingsManager.getAll().aiTaggingEnabled || !hasApiKey()) return
-  autoTagChain = autoTagChain.then(async () => {
-    try {
-      const gif = findGif(key)
-      const tagger = getAutoTagger()
-      await tagger.apply(gif, await tagger.suggest(gif))
-    } catch (error) {
-      log.warn('Auto-tagging failed for', key, error)
-    }
-  })
-}
+// failure (or slowness) never affects indexing or the add itself. Consent is
+// re-checked per job, and the queue is cancelled when tagging is turned off
+// or the key is removed.
+const autoTagQueue = new AutoTagQueue({
+  isAllowed: () => settingsManager.getAll().aiTaggingEnabled && hasApiKey(),
+  run: async (key, signal) => {
+    const gif = findGif(key)
+    const tagger = getAutoTagger()
+    const suggestion = await tagger.suggest(gif, { signal })
+    if (signal.aborted) return
+    await tagger.apply(findGif(key), suggestion)
+  },
+  onError: (key, error) => log.warn('Auto-tagging failed for', key, error)
+})
 
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
@@ -90,7 +91,7 @@ export async function initializeServices() {
   gifOrganizer.setChangeListener((e) => {
     if (e.kind === 'added') {
       embeddingIndexer.enqueue(e.key)
-      enqueueAutoTag(e.key)
+      autoTagQueue.enqueue(e.key)
     } else embeddingIndexer.remove(e.key)
   })
 
@@ -357,18 +358,21 @@ export function registerIpcHandlers() {
     }
 
     const wasSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
+    const wasTaggingEnabled = settingsManager.getAll().aiTaggingEnabled
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
     const isSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
     if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
+    if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
 
     return settingsManager.getAll()
   })
 
   handle('ai:set-api-key', async (key) => {
     setApiKey(key)
+    if (!hasApiKey()) autoTagQueue.cancelAll()
   })
 
   handle('ai:has-api-key', async () => hasApiKey())
@@ -377,7 +381,7 @@ export function registerIpcHandlers() {
 
   handle('ai:apply-tags', async (key, suggestion) => {
     // Re-read the gif so we merge into its current tags, not a stale renderer copy.
-    await getAutoTagger().apply(findGif(key), suggestion)
+    await new AutoTagger({ organizer: gifOrganizer }).apply(findGif(key), suggestion)
   })
 
   handle('ai:index-status', async () => {
