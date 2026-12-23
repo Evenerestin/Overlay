@@ -99,5 +99,12 @@ export const ipcSchemas = {
   'ai:reindex': z.tuple([]),
   'ai:find-duplicates': z.tuple([]),
   'ai:suggest-folders': z.tuple([z.object({ id: z.string(), type: gifType })]),
-  'ai:cluster-unsorted': z.tuple([])
+  'ai:cluster-unsorted': z.tuple([]),
+  'ai:set-api-key': z.tuple([z.string().max(500).nullable()]),
+  'ai:has-api-key': z.tuple([]),
+  'ai:suggest-tags': z.tuple([z.object({ id: z.string(), type: gifType })]),
+  'ai:apply-tags': z.tuple([
+    z.object({ id: z.string(), type: gifType }),
+    z.object({ tags: z.array(z.string().max(100)).max(50), description: z.string().max(2000) })
+  ])
 } satisfies Record<IpcChannel, z.ZodTuple>

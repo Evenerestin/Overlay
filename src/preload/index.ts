@@ -80,6 +80,13 @@ const api = {
     suggestFolders: (key: IpcChannels['ai:suggest-folders']['args'][0]) =>
       call('ai:suggest-folders', key),
     clusterUnsorted: () => call('ai:cluster-unsorted'),
+    setApiKey: (key: string | null) => call('ai:set-api-key', key),
+    hasApiKey: () => call('ai:has-api-key'),
+    suggestTags: (key: IpcChannels['ai:suggest-tags']['args'][0]) => call('ai:suggest-tags', key),
+    applyTags: (
+      key: IpcChannels['ai:apply-tags']['args'][0],
+      suggestion: IpcChannels['ai:apply-tags']['args'][1]
+    ) => call('ai:apply-tags', key, suggestion),
     onIndexProgress: (callback: (progress: IndexProgress) => void) => {
       const listener = (_event: unknown, progress: IndexProgress) => callback(progress)
       ipcRenderer.on('ai:index-progress', listener)

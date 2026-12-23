@@ -33,6 +33,7 @@ interface LocalGifRow {
   last_used: string | null
   is_favorite: number
   notes: string | null
+  ai_description?: string | null
 }
 
 interface BookmarkedGifRow {
@@ -48,6 +49,7 @@ interface BookmarkedGifRow {
   last_used: string | null
   is_favorite: number
   notes: string | null
+  ai_description?: string | null
 }
 
 export type GifChangeEvent = { kind: 'added' | 'deleted'; key: GifKey }
@@ -205,6 +207,10 @@ export class GifOrganizer {
       setClauses.push('notes = ?')
       values.push(updates.notes)
     }
+    if (updates.aiDescription !== undefined) {
+      setClauses.push('ai_description = ?')
+      values.push(updates.aiDescription)
+    }
 
     if (setClauses.length === 0) return
 
@@ -300,6 +306,10 @@ export class GifOrganizer {
     if (updates.notes !== undefined) {
       setClauses.push('notes = ?')
       values.push(updates.notes)
+    }
+    if (updates.aiDescription !== undefined) {
+      setClauses.push('ai_description = ?')
+      values.push(updates.aiDescription)
     }
 
     if (setClauses.length === 0) return
@@ -581,7 +591,8 @@ export class GifOrganizer {
       timesUsed: row.times_used,
       lastUsed: row.last_used ? new Date(row.last_used) : null,
       isFavorite: Boolean(row.is_favorite),
-      notes: row.notes
+      notes: row.notes,
+      aiDescription: row.ai_description ?? null
     }
   }
 
@@ -599,7 +610,8 @@ export class GifOrganizer {
       timesUsed: row.times_used,
       lastUsed: row.last_used ? new Date(row.last_used) : null,
       isFavorite: Boolean(row.is_favorite),
-      notes: row.notes
+      notes: row.notes,
+      aiDescription: row.ai_description ?? null
     }
   }
 }

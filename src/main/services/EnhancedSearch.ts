@@ -192,7 +192,8 @@ export class EnhancedSearch {
       keys: [
         { name: 'title', weight: 0.6 },
         { name: 'tags', weight: 0.3 },
-        { name: 'notes', weight: 0.1 }
+        { name: 'notes', weight: 0.1 },
+        { name: 'aiDescription', weight: 0.3 }
       ],
       threshold: 0.4,
       includeScore: true,

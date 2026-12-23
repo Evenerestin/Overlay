@@ -1,6 +1,9 @@
+import Anthropic from '@anthropic-ai/sdk'
 import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
 import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from '../shared/types'
+import { AutoTagger } from './ai/AutoTagger'
+import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
 import { MODEL_ID } from './ai/constants'
 import { getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
@@ -22,6 +25,36 @@ let embeddingIndexer: EmbeddingIndexer
 let embeddingStore: EmbeddingStore
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
+/** Builds a tagger with a fresh client so a changed API key takes effect immediately. */
+function getAutoTagger(): AutoTagger {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new Error('Brak klucza API Anthropic — dodaj go w Ustawieniach → AI.')
+  return new AutoTagger({ client: new Anthropic({ apiKey }).messages, organizer: gifOrganizer })
+}
+
+function findGif(key: GifKey): LocalGif | BookmarkedGif {
+  const gif =
+    key.type === 'local' ? gifOrganizer.getLocalGif(key.id) : gifOrganizer.getBookmark(key.id)
+  if (!gif) throw new Error('GIF nie istnieje.')
+  return gif
+}
+
+// Sequential auto-tag queue, separate from the embedding indexer so an API
+// failure (or slowness) never affects indexing or the add itself.
+let autoTagChain: Promise<void> = Promise.resolve()
+function enqueueAutoTag(key: GifKey): void {
+  if (!settingsManager.getAll().aiTaggingEnabled || !hasApiKey()) return
+  autoTagChain = autoTagChain.then(async () => {
+    try {
+      const gif = findGif(key)
+      const tagger = getAutoTagger()
+      await tagger.apply(gif, await tagger.suggest(gif))
+    } catch (error) {
+      log.warn('Auto-tagging failed for', key, error)
+    }
+  })
+}
+
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
 /** Lets index.ts (which owns the actual BrowserWindow instance) supply it here without a circular import — same pattern as setOverlayWindowGetter in pasteAutomation.ts. */
@@ -55,8 +88,10 @@ export async function initializeServices() {
     }
   })
   gifOrganizer.setChangeListener((e) => {
-    if (e.kind === 'added') embeddingIndexer.enqueue(e.key)
-    else embeddingIndexer.remove(e.key)
+    if (e.kind === 'added') {
+      embeddingIndexer.enqueue(e.key)
+      enqueueAutoTag(e.key)
+    } else embeddingIndexer.remove(e.key)
   })
 
   await gifOrganizer.backfillMissingDimensions()
@@ -330,6 +365,19 @@ export function registerIpcHandlers() {
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
 
     return settingsManager.getAll()
+  })
+
+  handle('ai:set-api-key', async (key) => {
+    setApiKey(key)
+  })
+
+  handle('ai:has-api-key', async () => hasApiKey())
+
+  handle('ai:suggest-tags', async (key) => getAutoTagger().suggest(findGif(key)))
+
+  handle('ai:apply-tags', async (key, suggestion) => {
+    // Re-read the gif so we merge into its current tags, not a stale renderer copy.
+    await getAutoTagger().apply(findGif(key), suggestion)
   })
 
   handle('ai:index-status', async () => {

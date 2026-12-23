@@ -138,3 +138,11 @@ export const CLEANUP_LEGACY_DATA_SQL = `
 DROP TABLE IF EXISTS smart_folders;
 DELETE FROM gif_folder_assignments WHERE folder_id IN ('favorites', 'recent', 'unorganized');
 `
+
+// Additive column migrations. Each runs on every startup; SQLite has no
+// "ADD COLUMN IF NOT EXISTS", so a "duplicate column" error means it is
+// already applied and is ignored by the caller.
+export const COLUMN_MIGRATIONS_SQL: string[] = [
+  'ALTER TABLE local_gifs ADD COLUMN ai_description TEXT',
+  'ALTER TABLE bookmarked_gifs ADD COLUMN ai_description TEXT'
+]

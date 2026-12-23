@@ -22,6 +22,7 @@ import {
   IconInfoCircle,
   IconPlus,
   IconSend,
+  IconSparkles,
   IconStack2,
   IconStar,
   IconTag,
@@ -29,7 +30,7 @@ import {
   IconX
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useState } from 'react'
-import { Folder, FolderTreeNode, GifItem, GifType } from '../../../shared/types'
+import { Folder, FolderTreeNode, GifItem, GifType, TagSuggestion } from '../../../shared/types'
 import { getDashboardGlassPanelStyle } from '../theme/glass'
 import { formatDate, formatFileSize } from '../utils/format'
 import { FolderPickerMenu } from './FolderPickerMenu'
@@ -64,6 +65,8 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const [bulkTagModalOpen, setBulkTagModalOpen] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [suggestions, setSuggestions] = useState<{ folderId: string; name: string }[]>([])
+  const [tagSuggestion, setTagSuggestion] = useState<TagSuggestion | null>(null)
+  const [tagSuggestBusy, setTagSuggestBusy] = useState(false)
 
   const loadGifDetails = useCallback(async (gifId: string) => {
     const details = await window.api.gifs.getDetails(gifId)
@@ -87,6 +90,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
     void gifId
     void gifKind
     setSuggestions([])
+    setTagSuggestion(null)
   }, [gifId, gifKind])
   useEffect(() => {
     // `folders` is a dependency so suggestions refresh after the gif is assigned somewhere.
@@ -334,6 +338,37 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
     }
   }
 
+  const handleSuggestTags = async () => {
+    setTagSuggestBusy(true)
+    try {
+      setTagSuggestion(await window.api.ai.suggestTags({ id: gif.id, type: gif.type }))
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Nie udało się zaproponować tagów',
+        message: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setTagSuggestBusy(false)
+    }
+  }
+
+  const handleApplyTagSuggestion = async () => {
+    if (!tagSuggestion) return
+    try {
+      await window.api.ai.applyTags({ id: gif.id, type: gif.type }, tagSuggestion)
+      setTagSuggestion(null)
+      await loadGifDetails(gif.id)
+      onMutated?.()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Nie udało się zastosować tagów',
+        message: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
   return (
     <Box style={{ ...panelStyle, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
       <Group p="md" justify="space-between">
@@ -456,6 +491,45 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
           >
             Add Tags
           </Button>
+          <Button
+            size="sm"
+            variant="subtle"
+            leftSection={<IconSparkles size={14} />}
+            mt="xs"
+            loading={tagSuggestBusy}
+            onClick={handleSuggestTags}
+          >
+            Zaproponuj tagi
+          </Button>
+          {gif.aiDescription && !tagSuggestion && (
+            <Text size="xs" c="dimmed" mt="xs">
+              {gif.aiDescription}
+            </Text>
+          )}
+          {tagSuggestion && (
+            <Box mt="xs">
+              <Group gap={4} mb={4}>
+                {tagSuggestion.tags.map((tag) => (
+                  <Badge key={tag} size="sm" variant="outline">
+                    {tag}
+                  </Badge>
+                ))}
+              </Group>
+              {tagSuggestion.description && (
+                <Text size="xs" c="dimmed" mb={4}>
+                  {tagSuggestion.description}
+                </Text>
+              )}
+              <Group gap="xs">
+                <Button size="xs" onClick={handleApplyTagSuggestion}>
+                  Zastosuj
+                </Button>
+                <Button size="xs" variant="subtle" onClick={() => setTagSuggestion(null)}>
+                  Anuluj
+                </Button>
+              </Group>
+            </Box>
+          )}
         </Box>
 
         {/* Stats */}

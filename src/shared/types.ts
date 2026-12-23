@@ -47,6 +47,7 @@ export interface BaseGifItem {
   lastUsed: Date | null
   isFavorite: boolean
   notes: string | null
+  aiDescription: string | null
 }
 
 export interface LocalGif extends BaseGifItem {
@@ -233,4 +234,9 @@ export interface FolderExport {
   structure: FolderTreeNode[]
   exportedAt: Date
   version: string
+}
+
+export interface TagSuggestion {
+  tags: string[]
+  description: string
 }

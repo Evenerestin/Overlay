@@ -37,7 +37,8 @@ function makeLocalGif(overrides: Partial<LocalGif> = {}): LocalGif {
     timesUsed: overrides.timesUsed ?? 0,
     lastUsed: null,
     isFavorite: overrides.isFavorite ?? false,
-    notes: overrides.notes ?? null
+    notes: overrides.notes ?? null,
+    aiDescription: overrides.aiDescription ?? null
   }
 }
 
