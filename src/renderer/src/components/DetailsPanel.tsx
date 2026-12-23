@@ -82,6 +82,12 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
 
   const gifId = gif?.id
   const gifKind = gif?.type
+  // Drop the previous gif's chips immediately when the selection changes.
+  useEffect(() => {
+    void gifId
+    void gifKind
+    setSuggestions([])
+  }, [gifId, gifKind])
   useEffect(() => {
     // `folders` is a dependency so suggestions refresh after the gif is assigned somewhere.
     void folders
@@ -93,7 +99,10 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
     const load = async () => {
       try {
         const settings = await window.api.system.getSettings()
-        if (!settings.semanticSearchEnabled) return setSuggestions([])
+        if (!settings.semanticSearchEnabled) {
+          if (!cancelled) setSuggestions([])
+          return
+        }
         const [found, tree] = await Promise.all([
           window.api.ai.suggestFolders({ id: gifId, type: gifKind }),
           window.api.folders.getTree()

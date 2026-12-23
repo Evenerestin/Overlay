@@ -152,7 +152,11 @@ export function Settings({ opened, onClose, onDataCleared }: SettingsProps): Rea
             onChange={(e) => applyUpdate({ autoPasteEnabled: e.currentTarget.checked })}
           />
 
-          <AiSettingsSection settings={settings} applyUpdate={applyUpdate} />
+          <AiSettingsSection
+            settings={settings}
+            applyUpdate={applyUpdate}
+            onMutated={onDataCleared}
+          />
 
           <Stack gap="xs">
             <SectionLabel c="red">Danger Zone</SectionLabel>

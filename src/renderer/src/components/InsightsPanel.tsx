@@ -1,4 +1,5 @@
 import { Button, Group, Image, Loader, Modal, Stack, Text, TextInput } from '@mantine/core'
+import { modals } from '@mantine/modals'
 import { notifications } from '@mantine/notifications'
 import { useCallback, useEffect, useState } from 'react'
 import { GifItem, GifKey } from '../../../shared/types'
@@ -76,6 +77,16 @@ export function InsightsPanel({
     }
   }
 
+  const confirmDelete = (gif: GifItem): void => {
+    modals.openConfirmModal({
+      title: 'Usuń GIF',
+      children: <Text size="sm">Usunąć ten GIF? Tej operacji nie można cofnąć.</Text>,
+      labels: { confirm: 'Usuń', cancel: 'Anuluj' },
+      confirmProps: { color: 'red' },
+      onConfirm: () => handleDelete(gif)
+    })
+  }
+
   const handleDelete = async (gif: GifItem): Promise<void> => {
     try {
       await window.api.gifs.delete(gif.id, gif.type)
@@ -120,7 +131,7 @@ export function InsightsPanel({
                         size="compact-xs"
                         color="red"
                         variant="subtle"
-                        onClick={() => handleDelete(gif)}
+                        onClick={() => confirmDelete(gif)}
                       >
                         Usuń
                       </Button>

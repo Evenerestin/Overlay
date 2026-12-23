@@ -7,11 +7,14 @@ import { SectionLabel } from './SectionLabel'
 interface AiSettingsSectionProps {
   settings: AppSettings
   applyUpdate: (updates: Partial<AppSettings>) => Promise<void>
+  /** Called after the library changes (e.g. a duplicate is deleted) so the dashboard can refresh. */
+  onMutated?: () => void
 }
 
 export function AiSettingsSection({
   settings,
-  applyUpdate
+  applyUpdate,
+  onMutated
 }: AiSettingsSectionProps): React.JSX.Element {
   const [progress, setProgress] = useState<IndexProgress | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -67,6 +70,7 @@ export function AiSettingsSection({
             opened={duplicatesOpen}
             onClose={() => setDuplicatesOpen(false)}
             mode="duplicates"
+            onMutated={onMutated}
           />
           {error && (
             <Text size="xs" c="red">
