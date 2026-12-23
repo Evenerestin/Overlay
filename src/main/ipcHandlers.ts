@@ -1,6 +1,9 @@
 import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
 import { BookmarkedGif, LocalGif } from '../shared/types'
+import { getEmbedder } from './ai/Embedder'
+import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
+import { EmbeddingStore } from './ai/EmbeddingStore'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
 import { ipcSchemas } from './ipc-schemas'
@@ -13,6 +16,7 @@ import { SettingsManager } from './services/SettingsManager'
 
 let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
+let embeddingIndexer: EmbeddingIndexer
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
 let mainWindowGetter: () => BrowserWindow | null = () => null
@@ -29,6 +33,18 @@ export async function initializeServices() {
   gifOrganizer = new GifOrganizer()
   enhancedSearch = new EnhancedSearch(gifOrganizer)
   settingsManager = new SettingsManager()
+
+  // The semantic-search setting (Task 4) will replace `enabled` and trigger backfill().
+  embeddingIndexer = new EmbeddingIndexer({
+    embedder: getEmbedder(),
+    store: new EmbeddingStore(),
+    organizer: gifOrganizer,
+    enabled: () => false
+  })
+  gifOrganizer.setChangeListener((e) => {
+    if (e.kind === 'added') embeddingIndexer.enqueue(e.key)
+    else embeddingIndexer.remove(e.key)
+  })
 
   await gifOrganizer.backfillMissingDimensions()
 

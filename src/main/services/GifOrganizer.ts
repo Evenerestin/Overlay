@@ -3,7 +3,7 @@ import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import sharp from 'sharp'
-import { BookmarkedGif, GifItem, GifType, LocalGif } from '../../shared/types'
+import { BookmarkedGif, GifItem, GifKey, GifType, LocalGif } from '../../shared/types'
 import { getDatabaseManager, SqlBindValue } from '../database/Database'
 import log from '../logger'
 
@@ -50,8 +50,11 @@ interface BookmarkedGifRow {
   notes: string | null
 }
 
+export type GifChangeEvent = { kind: 'added' | 'deleted'; key: GifKey }
+
 export class GifOrganizer {
   private db = getDatabaseManager()
+  private changeListener: ((e: GifChangeEvent) => void) | null = null
   private gifsDir: string
   private thumbnailsDir: string
 
@@ -65,6 +68,19 @@ export class GifOrganizer {
     }
     if (!fs.existsSync(this.thumbnailsDir)) {
       fs.mkdirSync(this.thumbnailsDir, { recursive: true })
+    }
+  }
+
+  /** Lets other layers (e.g. the AI indexer) react to adds/deletes without GifOrganizer importing them. */
+  setChangeListener(cb: ((e: GifChangeEvent) => void) | null): void {
+    this.changeListener = cb
+  }
+
+  private emitChange(e: GifChangeEvent): void {
+    try {
+      this.changeListener?.(e)
+    } catch (err) {
+      log.error('GIF change listener failed:', err)
     }
   }
 
@@ -135,6 +151,7 @@ export class GifOrganizer {
       await this.assignToFolder(id, options.folderId, 'local')
     }
 
+    this.emitChange({ kind: 'added', key: { id, type: 'local' } })
     return this.getLocalGif(id)!
   }
 
@@ -216,6 +233,7 @@ export class GifOrganizer {
 
       this.db.run('DELETE FROM local_gifs WHERE id = ?', [id])
     })
+    this.emitChange({ kind: 'deleted', key: { id, type: 'local' } })
   }
 
   async addBookmark(options: {
@@ -249,6 +267,7 @@ export class GifOrganizer {
       await this.assignToFolder(id, options.folderId, 'bookmark')
     }
 
+    this.emitChange({ kind: 'added', key: { id, type: 'bookmark' } })
     return this.getBookmark(id)!
   }
 
@@ -361,6 +380,7 @@ export class GifOrganizer {
 
       this.db.run('DELETE FROM bookmarked_gifs WHERE id = ?', [id])
     })
+    this.emitChange({ kind: 'deleted', key: { id, type: 'bookmark' } })
   }
 
   async assignToFolder(gifId: string, folderId: string, gifType: GifType): Promise<void> {
@@ -518,10 +538,12 @@ export class GifOrganizer {
 
   async deleteAllGifs(): Promise<void> {
     const allLocal = this.getAllLocalGifs()
+    const allKeys: GifKey[] = this.getAllGifs().map((g) => ({ id: g.id, type: g.type }))
 
     this.db.run('DELETE FROM gif_folder_assignments')
     this.db.run('DELETE FROM local_gifs')
     this.db.run('DELETE FROM bookmarked_gifs')
+    for (const key of allKeys) this.emitChange({ kind: 'deleted', key })
 
     for (const gif of allLocal) {
       try {

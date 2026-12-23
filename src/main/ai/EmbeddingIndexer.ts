@@ -1,0 +1,136 @@
+import type { GifKey } from '../../shared/types'
+import log from '../logger'
+import type { GifOrganizer } from '../services/GifOrganizer'
+import type { Embedder } from './Embedder'
+import type { EmbeddingStore } from './EmbeddingStore'
+import { extractFrames as defaultExtractFrames, loadGifImage } from './frames'
+import { centroid } from './vectorMath'
+
+export type IndexProgress = { done: number; total: number; running: boolean }
+
+const FRAME_COUNT = 3
+
+interface Deps {
+  embedder: Embedder
+  store: EmbeddingStore
+  organizer: GifOrganizer
+  loadImage?: typeof loadGifImage
+  extractFrames?: typeof defaultExtractFrames
+  /** When it returns false, enqueue/backfill are no-ops. Defaults to always enabled. */
+  enabled?: () => boolean
+}
+
+const keyOf = (k: GifKey) => `${k.type}:${k.id}`
+
+export class EmbeddingIndexer {
+  private queue: GifKey[] = []
+  private queued = new Set<string>()
+  private done = 0
+  private total = 0
+  private running = false
+  private listeners = new Set<(p: IndexProgress) => void>()
+  private idleWaiters: (() => void)[] = []
+  private readonly loadImage: typeof loadGifImage
+  private readonly extractFrames: typeof defaultExtractFrames
+  private readonly enabled: () => boolean
+
+  constructor(private deps: Deps) {
+    this.loadImage = deps.loadImage ?? loadGifImage
+    this.extractFrames = deps.extractFrames ?? defaultExtractFrames
+    this.enabled = deps.enabled ?? (() => true)
+  }
+
+  enqueue(key: GifKey): void {
+    if (!this.enabled()) return
+    const k = keyOf(key)
+    if (this.queued.has(k)) return
+    this.queued.add(k)
+    this.queue.push(key)
+    this.total++
+    this.emit()
+    if (!this.running) {
+      this.running = true
+      void this.drain()
+    }
+  }
+
+  remove(key: GifKey): void {
+    const k = keyOf(key)
+    if (this.queued.delete(k)) {
+      this.queue = this.queue.filter((q) => keyOf(q) !== k)
+      this.total--
+      this.emit()
+    }
+    this.deps.store.deleteEmbedding(key)
+  }
+
+  backfill(): void {
+    if (!this.enabled()) return
+    const all = this.deps.organizer.getAllGifs().map((g) => ({ id: g.id, type: g.type }))
+    for (const key of this.deps.store.getMissingKeys(this.deps.embedder.modelId, all)) {
+      this.enqueue(key)
+    }
+  }
+
+  onProgress(cb: (p: IndexProgress) => void): () => void {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  idle(): Promise<void> {
+    if (!this.running) return Promise.resolve()
+    return new Promise((resolve) => this.idleWaiters.push(resolve))
+  }
+
+  private emit(): void {
+    const p: IndexProgress = { done: this.done, total: this.total, running: this.running }
+    for (const cb of this.listeners) {
+      try {
+        cb(p)
+      } catch (err) {
+        log.error('Index progress listener failed:', err)
+      }
+    }
+  }
+
+  private async drain(): Promise<void> {
+    while (this.queue.length > 0) {
+      const key = this.queue.shift() as GifKey
+      try {
+        await this.indexOne(key)
+      } catch (err) {
+        log.warn(`Embedding failed for ${keyOf(key)}:`, err)
+        try {
+          this.deps.store.markFailed(
+            key,
+            this.deps.embedder.modelId,
+            err instanceof Error ? err.message : String(err)
+          )
+        } catch (storeErr) {
+          log.error('Failed to record embedding failure:', storeErr)
+        }
+      }
+      this.queued.delete(keyOf(key))
+      this.done++
+      if (this.queue.length === 0) this.running = false
+      this.emit()
+    }
+    this.running = false
+    // Counters restart for the next batch.
+    this.done = 0
+    this.total = 0
+    const waiters = this.idleWaiters
+    this.idleWaiters = []
+    for (const w of waiters) w()
+  }
+
+  private async indexOne(key: GifKey): Promise<void> {
+    const gif = this.deps.organizer.getAllGifs().find((g) => g.id === key.id && g.type === key.type)
+    if (!gif) return // deleted while queued
+    const buf = await this.loadImage(gif)
+    const frames = await this.extractFrames(buf, FRAME_COUNT)
+    const vectors: Float32Array[] = []
+    for (const f of frames) vectors.push(await this.deps.embedder.embedImage(f))
+    this.deps.store.upsert(key, this.deps.embedder.modelId, centroid(vectors))
+  }
+}
