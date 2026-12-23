@@ -12,6 +12,10 @@ import log from '../logger'
 // Windows (e.g. deleting a gif right after it was imported).
 sharp.cache(false)
 
+// Stored files get a server-chosen name (`${uuid}${ext}`); only the extension
+// comes from user input, so restrict it to known image types.
+const ALLOWED_GIF_EXTENSIONS = new Set(['.gif', '.webp', '.png', '.jpg', '.jpeg'])
+
 interface LocalGifRow {
   id: string
   title: string | null
@@ -75,7 +79,8 @@ export class GifOrganizer {
     const id = randomUUID()
     const now = new Date().toISOString()
 
-    const ext = path.extname(options.fileName) || '.gif'
+    const rawExt = path.extname(options.fileName).toLowerCase()
+    const ext = ALLOWED_GIF_EXTENSIONS.has(rawExt) ? rawExt : '.gif'
     const newFilePath = path.join(this.gifsDir, `${id}${ext}`)
     fs.writeFileSync(newFilePath, options.fileData)
 

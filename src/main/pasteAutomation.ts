@@ -471,13 +471,15 @@ export async function copyFileToClipboard(
     return { ok: false, error: 'Invalid file path' }
   }
 
-  // Escape for a single-quoted PowerShell string: '' is the escape for a
-  // literal single quote inside '...'.
-  const psPath = filePath.replace(/'/g, "''")
+  // Never interpolate the raw path into PowerShell source: pass it as base64
+  // (only [A-Za-z0-9+/=], so it can't break out of the string literal) and
+  // decode it inside the script.
+  const b64Path = Buffer.from(filePath, 'utf8').toString('base64')
 
   const script = [
     '$files = New-Object System.Collections.Specialized.StringCollection',
-    `$files.Add('${psPath}')`,
+    `$p = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${b64Path}'))`,
+    '$files.Add($p) | Out-Null',
     '[System.Windows.Forms.Clipboard]::SetFileDropList($files)'
   ].join('; ')
 
