@@ -133,7 +133,9 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
     // 'cat' has no embedding
   }
 
-  function makeSearch(opts: { enabled?: boolean; embedFails?: boolean } = {}) {
+  function makeSearch(
+    opts: { enabled?: boolean; embedFails?: boolean; embedHangs?: boolean } = {}
+  ) {
     const fakeOrganizer = {
       getAllGifs: () => fixtures,
       getGifsInFolder: (folderId: string) => fixtures.filter((g) => g.folderId === folderId)
@@ -148,6 +150,7 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
       embedImage: async () => vec(0, 0),
       embedText: async (text: string) => {
         if (opts.embedFails) throw new Error('model not downloaded')
+        if (opts.embedHangs) return new Promise<Float32Array>(() => undefined)
         return text === 'happy' ? vec(1, 0) : vec(0, 1)
       },
       dispose: () => undefined
@@ -155,7 +158,8 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
     return new EnhancedSearch(fakeOrganizer, {
       store: store as never,
       embedder,
-      enabled: () => opts.enabled ?? true
+      enabled: () => opts.enabled ?? true,
+      textEmbedTimeoutMs: 20
     })
   }
 
@@ -178,6 +182,11 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
 
   it('falls back to fuzzy only when embedText throws', async () => {
     const result = await makeSearch({ embedFails: true }).search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toEqual(['cat'])
+  })
+
+  it('falls back to fuzzy only when embedText never resolves (timeout)', async () => {
+    const result = await makeSearch({ embedHangs: true }).search({ query: 'Cat' })
     expect(result.items.map((g) => g.id)).toEqual(['cat'])
   })
 

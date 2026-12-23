@@ -322,9 +322,9 @@ export function registerIpcHandlers() {
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
-    if (!wasSemanticEnabled && settingsManager.getAll().semanticSearchEnabled) {
-      embeddingIndexer.backfill()
-    }
+    const isSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
+    if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
+    if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
 
     return settingsManager.getAll()
   })

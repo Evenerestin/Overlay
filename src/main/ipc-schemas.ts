@@ -11,6 +11,16 @@ const folderOptionsShape = {
   position: z.number().optional()
 }
 
+/** Only http(s) URLs: bookmarks are fetched by the main process (see ai/netGuard.ts). */
+const httpUrl = z.string().refine((value) => {
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}, 'Must be an http(s) URL')
+
 export const ipcSchemas = {
   'get-folder-tree': z.tuple([]),
   'create-folder': z.tuple([z.object({ ...folderOptionsShape, name: z.string().min(1) })]),
@@ -30,11 +40,11 @@ export const ipcSchemas = {
   ]),
   'add-bookmark': z.tuple([
     z.object({
-      url: z.string().min(1),
+      url: httpUrl,
       title: z.string().optional(),
       folderId: z.string().nullable().optional(),
       tags: z.array(z.string()).optional(),
-      thumbnailUrl: z.string().nullable().optional(),
+      thumbnailUrl: httpUrl.nullable().optional(),
       source: z.string()
     })
   ]),

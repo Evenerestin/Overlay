@@ -30,6 +30,9 @@ export class EmbeddingIndexer {
   private done = 0
   private total = 0
   private running = false
+  /** Bumped by stop(); an in-flight item from an older generation doesn't count toward progress. */
+  private generation = 0
+  private inFlight: string | null = null
   private listeners = new Set<(p: IndexProgress) => void>()
   private idleWaiters: (() => void)[] = []
   private readonly loadImage: typeof loadGifImage
@@ -84,6 +87,22 @@ export class EmbeddingIndexer {
     }
   }
 
+  /** Drops all pending work, discards the in-flight result and resets progress. */
+  stop(): void {
+    for (const k of this.queued) {
+      if (k !== this.inFlight) this.queued.delete(k)
+    }
+    this.queue = []
+    if (this.inFlight) this.cancelled.add(this.inFlight)
+    this.generation++
+    this.done = 0
+    this.total = 0
+    const wasRunning = this.running
+    this.running = false
+    this.emit()
+    this.running = wasRunning // the drain loop still owns the in-flight item
+  }
+
   getProgress(): IndexProgress {
     return { done: this.done, total: this.total, running: this.running }
   }
@@ -111,29 +130,39 @@ export class EmbeddingIndexer {
 
   private async drain(): Promise<void> {
     while (this.queue.length > 0) {
+      if (!this.enabled()) {
+        this.stop()
+        break
+      }
       const key = this.queue.shift() as GifKey
+      const gen = this.generation
+      this.inFlight = keyOf(key)
       try {
         await this.indexOne(key)
       } catch (err) {
-        if (this.cancelled.has(keyOf(key))) continue
-        log.warn(`Embedding failed for ${keyOf(key)}:`, err)
-        try {
-          this.deps.store.markFailed(
-            key,
-            this.deps.embedder.modelId,
-            err instanceof Error ? err.message : String(err)
-          )
-        } catch (storeErr) {
-          log.error('Failed to record embedding failure:', storeErr)
+        // A cancelled item's failure is irrelevant; still fall through to bookkeeping.
+        if (!this.cancelled.has(keyOf(key))) {
+          log.warn(`Embedding failed for ${keyOf(key)}:`, err)
+          try {
+            this.deps.store.markFailed(
+              key,
+              this.deps.embedder.modelId,
+              err instanceof Error ? err.message : String(err)
+            )
+          } catch (storeErr) {
+            log.error('Failed to record embedding failure:', storeErr)
+          }
         }
       }
+      this.inFlight = null
       this.queued.delete(keyOf(key))
       this.cancelled.delete(keyOf(key))
+      if (gen !== this.generation) continue // stopped meanwhile; progress was reset
       this.done++
       this.emit()
     }
     this.running = false
-    this.emit() // final event: running=false, done === total
+    if (this.total > 0) this.emit() // final event: running=false, done === total
     if (this.running) return // a listener enqueued more work; the new drain owns the counters
     // Counters restart for the next batch.
     this.done = 0
@@ -153,7 +182,7 @@ export class EmbeddingIndexer {
     const frames = await this.extractFrames(buf, FRAME_COUNT)
     const vectors: Float32Array[] = []
     for (const f of frames) vectors.push(await this.deps.embedder.embedImage(f))
-    if (this.cancelled.has(keyOf(key))) return // removed while in flight
+    if (this.cancelled.has(keyOf(key)) || !this.enabled()) return // removed/disabled while in flight
     this.deps.store.upsert(key, this.deps.embedder.modelId, centroid(vectors))
   }
 }

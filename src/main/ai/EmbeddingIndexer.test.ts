@@ -153,4 +153,42 @@ describe('EmbeddingIndexer', () => {
     expect(loadImage).not.toHaveBeenCalled()
     expect(store.vectors.size).toBe(0)
   })
+
+  it('stop() drops the queue, discards the in-flight item and resets progress', async () => {
+    const { store, embedder, indexer, loadImage } = setup([gif('a'), gif('b'), gif('c')])
+    let release: () => void = () => undefined
+    ;(embedder.embedImage as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise<Float32Array>((res) => {
+          release = () => res(new Float32Array([1, 0, 0]))
+        })
+    )
+    const events: IndexProgress[] = []
+    indexer.onProgress((p) => events.push(p))
+    indexer.backfill()
+    await vi.waitFor(() => expect(embedder.embedImage).toHaveBeenCalled())
+    indexer.stop()
+    expect(events[events.length - 1]).toEqual({ done: 0, total: 0, running: false })
+    ;(embedder.embedImage as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => new Float32Array([1, 0, 0])
+    )
+    release()
+    await indexer.idle()
+    expect(loadImage).toHaveBeenCalledTimes(1)
+    expect(store.vectors.size).toBe(0)
+    expect(indexer.getProgress()).toEqual({ done: 0, total: 0, running: false })
+  })
+
+  it('re-checks enabled() between items', async () => {
+    let on = true
+    const { store, indexer, loadImage } = setup([gif('a'), gif('b')], { enabled: () => on })
+    loadImage.mockImplementation(async () => {
+      on = false
+      return Buffer.from('x')
+    })
+    indexer.backfill()
+    await indexer.idle()
+    expect(loadImage).toHaveBeenCalledTimes(1)
+    expect(store.vectors.size).toBe(0)
+  })
 })

@@ -63,4 +63,16 @@ describe('ipcSchemas', () => {
       expect(result.data[0].addedAfter).toBeInstanceOf(Date)
     }
   })
+
+  it('add-bookmark accepts only http(s) url/thumbnailUrl', () => {
+    const base = { url: 'https://x.test/a.gif', source: 'web' }
+    expect(ipcSchemas['add-bookmark'].safeParse([base]).success).toBe(true)
+    expect(ipcSchemas['add-bookmark'].safeParse([{ ...base, url: 'file:///c:/x' }]).success).toBe(
+      false
+    )
+    expect(
+      ipcSchemas['add-bookmark'].safeParse([{ ...base, thumbnailUrl: 'javascript:alert(1)' }])
+        .success
+    ).toBe(false)
+  })
 })

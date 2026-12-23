@@ -12,7 +12,18 @@ export interface SemanticDeps {
   store: Pick<EmbeddingStore, 'getAllVectors'>
   embedder: Embedder
   enabled: () => boolean
+  /** Override for tests; defaults to TEXT_EMBED_TIMEOUT_MS. */
+  textEmbedTimeoutMs?: number
 }
+
+/**
+ * Max wait for the query embedding. The first request blocks on model load
+ * (possibly a ~150 MB download) and can queue behind backfill image embeds;
+ * search must stay responsive, so it degrades to fuzzy-only instead.
+ */
+export const TEXT_EMBED_TIMEOUT_MS = 1500
+/** Min gap between repeated "semantic unavailable" warnings (avoid per-keystroke spam). */
+const FALLBACK_LOG_INTERVAL_MS = 60_000
 
 /** Raw CLIP cosine at/above which a gif counts as a semantic match. */
 const SEM_MATCH_THRESHOLD = 0.22
@@ -26,6 +37,7 @@ export class EnhancedSearch {
   private db = getDatabaseManager()
   private gifOrganizer: GifOrganizer
   private semantic?: SemanticDeps
+  private lastFallbackLog = 0
 
   constructor(gifOrganizer: GifOrganizer, semantic?: SemanticDeps) {
     this.gifOrganizer = gifOrganizer
@@ -145,16 +157,33 @@ export class EnhancedSearch {
     const sem = this.semantic
     if (!sem || !sem.enabled()) return null
     try {
-      const textVec = await sem.embedder.embedText(query)
+      const textVec = await this.embedWithTimeout(sem, query)
       const out = new Map<string, number>()
       for (const { key, vector } of sem.store.getAllVectors(sem.embedder.modelId)) {
         out.set(`${key.type}:${key.id}`, dot(textVec, vector))
       }
       return out
     } catch (err) {
-      log.warn('Semantic search unavailable, falling back to fuzzy only:', err)
+      const now = Date.now()
+      if (now - this.lastFallbackLog >= FALLBACK_LOG_INTERVAL_MS) {
+        this.lastFallbackLog = now
+        log.warn('Semantic search unavailable, falling back to fuzzy only:', err)
+      } else {
+        log.debug('Semantic search unavailable:', err)
+      }
       return null
     }
+  }
+
+  private embedWithTimeout(sem: SemanticDeps, query: string): Promise<Float32Array> {
+    const ms = sem.textEmbedTimeoutMs ?? TEXT_EMBED_TIMEOUT_MS
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Text embedding timed out after ${ms} ms`)), ms)
+    })
+    const embed = sem.embedder.embedText(query)
+    embed.catch(() => undefined) // a late rejection after the timeout must not go unhandled
+    return Promise.race([embed, timeout]).finally(() => clearTimeout(timer))
   }
 
   /** Map of "type:id" -> fuzzy similarity (1 - fuse score) for fuzzy matches only. */
