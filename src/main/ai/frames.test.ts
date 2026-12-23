@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { GifItem } from '../../shared/types'
 import { extractFrames, loadGifImage, MAX_REMOTE_IMAGE_BYTES } from './frames'
+import type { PinnedFetch } from './pinnedFetch'
 
 const ONE_PIXEL_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
 
@@ -18,13 +19,13 @@ describe('loadGifImage (remote)', () => {
     ({ type: 'bookmark', id: 'b', url, thumbnailUrl: null }) as unknown as GifItem
 
   it('returns the body of a public URL', async () => {
-    const fetchFn = vi.fn(async () => new Response(Buffer.from('abc'))) as unknown as typeof fetch
+    const fetchFn = vi.fn(async () => new Response(Buffer.from('abc'))) as unknown as PinnedFetch
     const buf = await loadGifImage(bookmark('https://x.test/a.gif'), fetchFn, publicLookup)
     expect(buf.toString()).toBe('abc')
   })
 
   it('rejects a private host without fetching', async () => {
-    const fetchFn = vi.fn() as unknown as typeof fetch
+    const fetchFn = vi.fn() as unknown as PinnedFetch
     await expect(
       loadGifImage(bookmark('http://127.0.0.1/a.gif'), fetchFn, publicLookup)
     ).rejects.toThrow()
@@ -35,7 +36,7 @@ describe('loadGifImage (remote)', () => {
     const fetchFn = vi.fn(
       async () =>
         new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/' } })
-    ) as unknown as typeof fetch
+    ) as unknown as PinnedFetch
     await expect(
       loadGifImage(bookmark('https://x.test/a.gif'), fetchFn, publicLookup)
     ).rejects.toThrow(/Blocked/)
@@ -45,7 +46,7 @@ describe('loadGifImage (remote)', () => {
   it('stops after too many redirects', async () => {
     const fetchFn = vi.fn(
       async () => new Response(null, { status: 302, headers: { location: 'https://x.test/b' } })
-    ) as unknown as typeof fetch
+    ) as unknown as PinnedFetch
     await expect(
       loadGifImage(bookmark('https://x.test/a.gif'), fetchFn, publicLookup)
     ).rejects.toThrow(/redirects/)
@@ -58,7 +59,7 @@ describe('loadGifImage (remote)', () => {
         new Response('x', {
           headers: { 'content-length': String(MAX_REMOTE_IMAGE_BYTES + 1) }
         })
-    ) as unknown as typeof fetch
+    ) as unknown as PinnedFetch
     await expect(
       loadGifImage(bookmark('https://x.test/a.gif'), fetchFn, publicLookup)
     ).rejects.toThrow(/too large/)
@@ -73,7 +74,7 @@ describe('loadGifImage (remote)', () => {
         controller.enqueue(chunk)
       }
     })
-    const fetchFn = vi.fn(async () => new Response(stream)) as unknown as typeof fetch
+    const fetchFn = vi.fn(async () => new Response(stream)) as unknown as PinnedFetch
     await expect(
       loadGifImage(bookmark('https://x.test/a.gif'), fetchFn, publicLookup)
     ).rejects.toThrow(/too large/)

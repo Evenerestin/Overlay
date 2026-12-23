@@ -2,6 +2,7 @@ import * as fs from 'fs'
 import sharp from 'sharp'
 import type { GifItem } from '../../shared/types'
 import { assertPublicUrl, type LookupFn } from './netGuard'
+import { createPinnedFetch, type PinnedFetch } from './pinnedFetch'
 
 const MAX_SIDE = 224
 const FETCH_TIMEOUT_MS = 10_000
@@ -28,17 +29,20 @@ const MAX_REDIRECTS = 3
 
 export async function loadGifImage(
   gif: GifItem,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: PinnedFetch = createPinnedFetch(),
   lookup?: LookupFn
 ): Promise<Buffer> {
   if (gif.type === 'local') return fs.promises.readFile(gif.filePath)
   let current = gif.thumbnailUrl ?? gif.url
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)
   for (let hop = 0; ; hop++) {
-    // Re-validated on every hop so a redirect can't reach internal hosts.
+    // Re-validated on every hop so a redirect can't reach internal hosts. This
+    // pre-check gives a clear error early; the real guard is the pinned
+    // connect-time lookup inside the default fetchFn (see pinnedFetch.ts).
     const url = await assertPublicUrl(current, lookup)
-    const res = await fetchFn(url, { signal, redirect: 'manual' })
+    const res = await fetchFn(url, { signal })
     if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined)
       const location = res.headers.get('location')
       if (!location) throw new Error(`Redirect without Location (HTTP ${res.status})`)
       if (hop >= MAX_REDIRECTS) throw new Error('Too many redirects')

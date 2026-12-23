@@ -5,17 +5,24 @@ export type LookupFn = (host: string) => Promise<{ address: string }[]>
 
 const defaultLookup: LookupFn = (host) => dns.lookup(host, { all: true, verbatim: true })
 
+/** Allow-list style: anything that is not global unicast IPv4 is blocked. */
 function ipv4Blocked(ip: string): boolean {
-  const [a, b] = ip.split('.').map(Number)
+  const [a, b, c] = ip.split('.').map(Number)
   return (
     a === 0 || // 0.0.0.0/8
     a === 10 || // 10/8
+    (a === 100 && b >= 64 && b <= 127) || // 100.64/10 CGNAT
     a === 127 || // loopback
     (a === 169 && b === 254) || // link-local
     (a === 172 && b >= 16 && b <= 31) || // 172.16/12
-    (a === 192 && b === 168) // 192.168/16
+    (a === 192 && b === 0 && c === 0) || // 192.0.0/24 IETF assignments
+    (a === 192 && b === 168) || // 192.168/16
+    (a === 198 && (b === 18 || b === 19)) || // 198.18/15 benchmarking
+    a >= 224 // 224/3: multicast, reserved, broadcast
   )
 }
+
+const v4From = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`
 
 /** Expands an IPv6 literal into 8 16-bit groups; null if unparseable. */
 function ipv6Groups(ip: string): number[] | null {
@@ -40,21 +47,30 @@ function ipv6Groups(ip: string): number[] | null {
   return groups
 }
 
-/** True for loopback/private/link-local/unique-local/unspecified addresses (incl. IPv4-mapped). */
+/**
+ * True unless `ip` is a global unicast address. IPv6 is allow-listed to 2000::/3.
+ * Embedded-IPv4 forms (IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96,
+ * NAT64 64:ff9b::/96) are decoded and judged by the IPv4 rules. Inside
+ * 2000::/3, 6to4 (2002::/16) and Teredo (2001::/32) are rejected outright:
+ * they tunnel to arbitrary IPv4 and are not needed for fetching images.
+ */
 export function isBlockedAddress(ip: string): boolean {
-  const version = isIP(ip.replace(/^\[|\]$/g, ''))
-  if (version === 4) return ipv4Blocked(ip)
+  const bare = ip.replace(/^\[|\]$/g, '')
+  const version = isIP(bare)
+  if (version === 4) return ipv4Blocked(bare)
   if (version !== 6) return true // not an IP literal: fail closed
-  const g = ipv6Groups(ip)
+  const g = ipv6Groups(bare)
   if (!g) return true
-  if (g.every((x) => x === 0)) return true // ::
-  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true // ::1
-  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
-    // IPv4-mapped ::ffff:a.b.c.d
-    return ipv4Blocked(`${g[6] >> 8}.${g[6] & 0xff}.${g[7] >> 8}.${g[7] & 0xff}`)
+  const zeros = (from: number, to: number) => g.slice(from, to).every((x) => x === 0)
+  if (zeros(0, 5) && g[5] === 0xffff) return ipv4Blocked(v4From(g[6], g[7])) // ::ffff:a.b.c.d
+  if (zeros(0, 6)) {
+    if (g[6] === 0 && g[7] <= 1) return true // :: and ::1
+    return ipv4Blocked(v4From(g[6], g[7])) // ::a.b.c.d (IPv4-compatible)
   }
-  if ((g[0] & 0xfe00) === 0xfc00) return true // fc00::/7
-  if ((g[0] & 0xffc0) === 0xfe80) return true // fe80::/10
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) return ipv4Blocked(v4From(g[6], g[7]))
+  if ((g[0] & 0xe000) !== 0x2000) return true // outside 2000::/3
+  if (g[0] === 0x2002) return true // 6to4
+  if (g[0] === 0x2001 && g[1] === 0) return true // Teredo
   return false
 }
 
