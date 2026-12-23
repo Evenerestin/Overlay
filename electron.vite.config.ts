@@ -3,7 +3,17 @@ import { defineConfig } from 'electron-vite'
 import { resolve } from 'path'
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          // CLIP embedding worker, launched via utilityProcess.fork() (src/main/ai/Embedder.ts)
+          embedderWorker: resolve('src/main/ai/embedderWorker.ts')
+        }
+      }
+    }
+  },
   preload: {
     // The preload script runs under sandbox: true, whose require() shim only
     // resolves a small built-in whitelist (electron/events/timers/url) — it
