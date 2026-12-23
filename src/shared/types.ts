@@ -31,6 +31,11 @@ export const SYSTEM_FOLDERS = {
 
 export type GifType = 'local' | 'bookmark'
 
+export interface GifKey {
+  id: string
+  type: GifType
+}
+
 export interface BaseGifItem {
   id: string
   title: string | null

@@ -61,6 +61,19 @@ CREATE TABLE IF NOT EXISTS gif_folder_assignments (
   FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
 );
 
+-- AI embeddings (one row per gif; model recorded so a model change forces re-embed)
+CREATE TABLE IF NOT EXISTS gif_embeddings (
+  gif_id TEXT NOT NULL,
+  gif_type TEXT NOT NULL CHECK(gif_type IN ('local','bookmark')),
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB,
+  status TEXT NOT NULL CHECK(status IN ('ok','failed')),
+  error TEXT,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (gif_id, gif_type)
+);
+
 -- Application settings
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
