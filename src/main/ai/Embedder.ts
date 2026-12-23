@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, type UtilityProcess, utilityProcess } from 'electron'
 import log from '../logger'
+import { EMBEDDING_DIM, MODEL_ID } from './constants'
 import type { WorkerRequest, WorkerResponse } from './embedderWorker'
 
 export interface Embedder {
@@ -13,7 +14,10 @@ export interface Embedder {
   dispose(): void
 }
 
+/** Per-request timeout, applied only once the models are loaded. */
 const REQUEST_TIMEOUT_MS = 60_000
+/** Cold start: loading (and on first run, downloading ~150 MB of) models. */
+const LOAD_TIMEOUT_MS = 15 * 60_000
 
 type Pending = {
   resolve: (v: Float32Array) => void
@@ -22,10 +26,12 @@ type Pending = {
 }
 
 export class WorkerEmbedder implements Embedder {
-  readonly modelId = 'Xenova/clip-vit-base-patch32'
-  readonly dim = 512
+  readonly modelId = MODEL_ID
+  readonly dim = EMBEDDING_DIM
 
   private worker: UtilityProcess | null = null
+  /** Resolves once the current worker has loaded its models. */
+  private ready: Promise<UtilityProcess> | null = null
   private pending = new Map<number, Pending>()
   private nextId = 1
   private disposed = false
@@ -42,40 +48,68 @@ export class WorkerEmbedder implements Embedder {
 
   dispose(): void {
     this.disposed = true
+    this.killWorker()
     this.rejectAll(new Error('Embedder disposed'))
-    this.worker?.kill()
-    this.worker = null
   }
 
-  private ensureWorker(): UtilityProcess {
-    if (this.worker) return this.worker
+  private killWorker(): void {
+    const w = this.worker
+    this.worker = null
+    this.ready = null
+    w?.kill()
+  }
+
+  private ensureReady(): Promise<UtilityProcess> {
+    if (this.ready) return this.ready
     const worker = utilityProcess.fork(join(__dirname, 'embedderWorker.js'), [], {
       serviceName: 'overlay-embedder',
       env: { ...process.env, OVERLAY_MODELS_DIR: this.modelsDir }
     })
     worker.on('message', (msg: WorkerResponse) => this.onMessage(msg))
     worker.on('exit', (code) => {
-      if (this.worker === worker) this.worker = null
+      if (this.worker !== worker) return
+      this.worker = null
+      this.ready = null
       if (!this.disposed)
         log.warn(`Embedder worker exited (code ${code}); will restart on next request`)
       this.rejectAll(new Error(`Embedder worker exited (code ${code})`))
     })
     this.worker = worker
-    return worker
+    const ready = this.send(worker, 'load', '', LOAD_TIMEOUT_MS).then(() => worker)
+    ready.catch(() => {
+      if (this.ready === ready) this.killWorker()
+    })
+    this.ready = ready
+    return ready
   }
 
-  private request(
-    kind: WorkerRequest['kind'],
+  private async request(
+    kind: 'image' | 'text',
     payload: WorkerRequest['payload']
   ): Promise<Float32Array> {
-    if (this.disposed) return Promise.reject(new Error('Embedder disposed'))
-    const worker = this.ensureWorker()
+    if (this.disposed) throw new Error('Embedder disposed')
+    const worker = await this.ensureReady()
+    return this.send(worker, kind, payload, REQUEST_TIMEOUT_MS)
+  }
+
+  private send(
+    worker: UtilityProcess,
+    kind: WorkerRequest['kind'],
+    payload: WorkerRequest['payload'],
+    timeoutMs: number
+  ): Promise<Float32Array> {
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`Embedder request ${id} timed out after ${REQUEST_TIMEOUT_MS} ms`))
-      }, REQUEST_TIMEOUT_MS)
+        reject(new Error(`Embedder ${kind} request ${id} timed out after ${timeoutMs} ms`))
+        // A hung worker won't recover on its own: kill it so the next request restarts it.
+        if (this.worker === worker) {
+          log.warn(`Embedder ${kind} request timed out; restarting worker`)
+          this.killWorker()
+          this.rejectAll(new Error('Embedder worker restarted after a timeout'))
+        }
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       worker.postMessage({ id, kind, payload } satisfies WorkerRequest)
     })

@@ -11,6 +11,7 @@
  */
 import Module from 'node:module'
 import * as ortWeb from 'onnxruntime-web'
+import { MODEL_ID, MODEL_REVISION } from './constants'
 
 type ModuleWithLoad = typeof Module & {
   _load: (request: string, parent: unknown, isMain: boolean) => unknown
@@ -22,12 +23,14 @@ mod._load = function (request: string, parent: unknown, isMain: boolean): unknow
   return originalLoad.call(this, request, parent, isMain)
 }
 
-export type WorkerRequest = { id: number; kind: 'image' | 'text'; payload: Uint8Array | string }
+export type WorkerRequest = {
+  id: number
+  kind: 'load' | 'image' | 'text'
+  payload: Uint8Array | string
+}
 export type WorkerResponse =
   | { id: number; ok: true; vector: number[] }
   | { id: number; ok: false; error: string }
-
-const MODEL_ID = 'Xenova/clip-vit-base-patch32'
 
 type Transformers = typeof import('@huggingface/transformers')
 type Models = {
@@ -58,10 +61,11 @@ function loadModels(): Promise<Models> {
         wasm.wasmPaths = undefined
         wasm.numThreads = 1
       }
-      const opts = { device: 'cpu', dtype: 'q8' } as const
+      const opts = { device: 'cpu', dtype: 'q8', revision: MODEL_REVISION } as const
+      const rev = { revision: MODEL_REVISION }
       const [tokenizer, processor, textModel, visionModel] = await Promise.all([
-        t.AutoTokenizer.from_pretrained(MODEL_ID),
-        t.AutoProcessor.from_pretrained(MODEL_ID),
+        t.AutoTokenizer.from_pretrained(MODEL_ID, rev),
+        t.AutoProcessor.from_pretrained(MODEL_ID, rev),
         t.CLIPTextModelWithProjection.from_pretrained(MODEL_ID, opts),
         t.CLIPVisionModelWithProjection.from_pretrained(MODEL_ID, opts)
       ])
@@ -76,6 +80,8 @@ function loadModels(): Promise<Models> {
 
 async function embed(req: WorkerRequest): Promise<number[]> {
   const m = await loadModels()
+  // 'load' is the warm-up handshake: models loaded (downloading if needed), no vector.
+  if (req.kind === 'load') return []
   if (req.kind === 'text') {
     const inputs = m.tokenizer([String(req.payload)], { padding: true, truncation: true })
     const { text_embeds } = await m.textModel(inputs)
