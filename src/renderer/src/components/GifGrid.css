@@ -7,14 +7,48 @@
   width: 100%;
   box-sizing: border-box;
   position: relative;
-  background: #fff;
-  border-radius: 8px;
+  background: var(--gif-card-bg);
   overflow: hidden;
-  transition: box-shadow 0.2s;
+  transition:
+    box-shadow 0.2s,
+    transform 0.15s;
+}
+
+.gif-card.selected {
+  box-shadow:
+    0 0 0 2px var(--gif-card-selected-ring),
+    0 4px 16px var(--gif-card-selected-glow);
 }
 
 .gif-card img {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.gif-row {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--gif-card-bg);
+  transition: box-shadow 0.2s;
+}
+
+.gif-row:hover {
+  background: var(--gif-row-hover-bg);
+}
+
+.gif-row.selected {
+  box-shadow:
+    0 0 0 2px var(--gif-card-selected-ring),
+    0 4px 16px var(--gif-card-selected-glow);
+}
+
+.gif-card-fav {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.gif-card:hover .gif-card-fav,
+.gif-card-fav:focus-visible {
+  opacity: 1;
 }

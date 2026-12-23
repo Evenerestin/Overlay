@@ -2,13 +2,22 @@ import { randomUUID } from 'crypto'
 import {
   CreateFolderOptions,
   Folder,
-  FolderStats,
   FolderTreeNode,
-  GifItem,
   SYSTEM_FOLDERS,
   UpdateFolderOptions
 } from '../../shared/types'
-import { getDatabaseManager } from '../database/Database'
+import { getDatabaseManager, SqlBindValue } from '../database/Database'
+
+interface FolderRow {
+  id: string
+  name: string
+  parent_id: string | null
+  color: string
+  icon: string
+  position: number
+  created_at: string
+  updated_at: string
+}
 
 export class FolderManager {
   private db = getDatabaseManager()
@@ -36,7 +45,7 @@ export class FolderManager {
   }
 
   getFolder(id: string): Folder | null {
-    const row = this.db.get<any>('SELECT * FROM folders WHERE id = ?', [id])
+    const row = this.db.get<FolderRow>('SELECT * FROM folders WHERE id = ?', [id])
 
     if (!row) return null
 
@@ -45,7 +54,7 @@ export class FolderManager {
 
   async updateFolder(id: string, updates: UpdateFolderOptions): Promise<void> {
     const setClauses: string[] = []
-    const values: any[] = []
+    const values: SqlBindValue[] = []
 
     if (updates.name !== undefined) {
       setClauses.push('name = ?')
@@ -92,8 +101,6 @@ export class FolderManager {
 
       this.db.run('DELETE FROM gif_folder_assignments WHERE folder_id = ?', [id])
 
-      this.db.run('DELETE FROM smart_folders WHERE folder_id = ?', [id])
-
       this.db.run('DELETE FROM folders WHERE id = ?', [id])
     })
   }
@@ -111,15 +118,45 @@ export class FolderManager {
     })
   }
 
-  async moveFolder(id: string, newParentId: string | null): Promise<void> {
+  /**
+   * Moves a folder to a new parent. When `beforeFolderId` is given, also
+   * reorders it to sit immediately before that sibling (or at the end of the
+   * sibling list if `beforeFolderId` is null) — folders are listed by
+   * `position, name`, and `position` otherwise never changes after creation,
+   * so without this, dropping a folder to reorder it visually is a no-op.
+   */
+  async moveFolder(
+    id: string,
+    newParentId: string | null,
+    beforeFolderId?: string | null
+  ): Promise<void> {
     if (newParentId && (await this.isDescendant(newParentId, id))) {
       throw new Error('Cannot move folder into its own descendant')
     }
 
-    this.db.run('UPDATE folders SET parent_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
-      newParentId,
-      id
-    ])
+    this.db.transaction(() => {
+      this.db.run('UPDATE folders SET parent_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+        newParentId,
+        id
+      ])
+
+      if (beforeFolderId === undefined) return
+
+      const siblingIds = (
+        newParentId === null ? this.getRootFolders() : this.getChildFolders(newParentId)
+      )
+        .map((f) => f.id)
+        .filter((siblingId) => siblingId !== id)
+
+      const insertAt =
+        beforeFolderId === null ? siblingIds.length : siblingIds.indexOf(beforeFolderId)
+      const orderedIds = [...siblingIds]
+      orderedIds.splice(insertAt === -1 ? siblingIds.length : insertAt, 0, id)
+
+      orderedIds.forEach((folderId, index) => {
+        this.db.run('UPDATE folders SET position = ? WHERE id = ?', [index, folderId])
+      })
+    })
   }
 
   async isDescendant(potentialDescendant: string, ancestor: string): Promise<boolean> {
@@ -158,7 +195,7 @@ export class FolderManager {
   }
 
   getRootFolders(): Folder[] {
-    const rows = this.db.all<any>(
+    const rows = this.db.all<FolderRow>(
       'SELECT * FROM folders WHERE parent_id IS NULL ORDER BY position, name'
     )
 
@@ -166,7 +203,7 @@ export class FolderManager {
   }
 
   getChildFolders(parentId: string): Folder[] {
-    const rows = this.db.all<any>(
+    const rows = this.db.all<FolderRow>(
       'SELECT * FROM folders WHERE parent_id = ? ORDER BY position, name',
       [parentId]
     )
@@ -224,11 +261,25 @@ export class FolderManager {
     }
 
     if (folderId === 'unorganized') {
+      // "Unorganized" means no folder assignment at all. The join table
+      // (gif_folder_assignments) is the source of truth for folder
+      // membership — assignToFolder/removeFromFolder never touch the
+      // legacy folder_id column on local_gifs/bookmarked_gifs after
+      // creation, so that column goes stale as soon as a gif's folders
+      // change and can't be used here.
       const local = this.db.get<{ count: number }>(
-        'SELECT COUNT(*) as count FROM local_gifs WHERE folder_id IS NULL'
+        `SELECT COUNT(*) as count FROM local_gifs lg
+         WHERE NOT EXISTS (
+           SELECT 1 FROM gif_folder_assignments gfa
+           WHERE gfa.gif_id = lg.id AND gfa.gif_type = 'local'
+         )`
       )
       const bookmarked = this.db.get<{ count: number }>(
-        'SELECT COUNT(*) as count FROM bookmarked_gifs WHERE folder_id IS NULL'
+        `SELECT COUNT(*) as count FROM bookmarked_gifs bg
+         WHERE NOT EXISTS (
+           SELECT 1 FROM gif_folder_assignments gfa
+           WHERE gfa.gif_id = bg.id AND gfa.gif_type = 'bookmark'
+         )`
       )
       return (local?.count || 0) + (bookmarked?.count || 0)
     }
@@ -239,17 +290,6 @@ export class FolderManager {
     )
 
     return result?.count || 0
-  }
-
-  async getFolderStats(folderId: string): Promise<FolderStats> {
-    return {
-      totalGifs: this.getGifCount(folderId),
-      totalSize: 0,
-      mostUsedGif: null,
-      recentlyAdded: [],
-      popularTags: [],
-      averageUseCount: 0
-    }
   }
 
   async duplicateFolder(folderId: string): Promise<Folder> {
@@ -289,14 +329,14 @@ export class FolderManager {
   }
 
   getEmptyFolders(): Folder[] {
-    const allFolders = this.db.all<any>('SELECT * FROM folders')
+    const allFolders = this.db.all<FolderRow>('SELECT * FROM folders')
     return allFolders.map(this.mapRowToFolder).filter((folder) => {
       const count = this.getGifCount(folder.id)
       return count === 0
     })
   }
 
-  private mapRowToFolder(row: any): Folder {
+  private mapRowToFolder(row: FolderRow): Folder {
     return {
       id: row.id,
       name: row.name,

@@ -1,0 +1,86 @@
+import { z } from 'zod'
+import { IpcChannel } from '../shared/ipc-contract'
+
+const gifType = z.enum(['local', 'bookmark'])
+
+const folderOptionsShape = {
+  name: z.string().min(1).optional(),
+  parentId: z.string().nullable().optional(),
+  color: z.string().optional(),
+  icon: z.string().optional(),
+  position: z.number().optional()
+}
+
+export const ipcSchemas = {
+  'get-folder-tree': z.tuple([]),
+  'create-folder': z.tuple([z.object({ ...folderOptionsShape, name: z.string().min(1) })]),
+  'update-folder': z.tuple([z.string(), z.object(folderOptionsShape)]),
+  'delete-folder': z.tuple([z.string(), z.boolean().optional()]),
+  'empty-folder': z.tuple([z.string()]),
+  'move-folder': z.tuple([z.string(), z.string().nullable(), z.string().nullable().optional()]),
+  'get-folder-path': z.tuple([z.string()]),
+  'rename-folder': z.tuple([z.string(), z.string().min(1)]),
+
+  'add-local-gif': z.tuple([
+    z.object({
+      fileName: z.string().min(1),
+      fileData: z.array(z.number()),
+      folderId: z.string().nullable().optional()
+    })
+  ]),
+  'add-bookmark': z.tuple([
+    z.object({
+      url: z.string().min(1),
+      title: z.string().optional(),
+      folderId: z.string().nullable().optional(),
+      tags: z.array(z.string()).optional(),
+      thumbnailUrl: z.string().nullable().optional(),
+      source: z.string()
+    })
+  ]),
+  'update-local-gif': z.tuple([z.string(), z.record(z.string(), z.unknown())]),
+  'update-bookmark': z.tuple([z.string(), z.record(z.string(), z.unknown())]),
+  'delete-gif': z.tuple([z.string(), gifType]),
+  'toggle-favorite': z.tuple([z.string(), gifType]),
+  'assign-to-folder': z.tuple([z.string(), z.string(), gifType]),
+  'remove-from-folder': z.tuple([z.string(), z.string()]),
+  'get-gifs-in-folder': z.tuple([z.string(), z.boolean().optional()]),
+  'get-gif-details': z.tuple([z.string()]),
+
+  'search-gifs': z.tuple([
+    z.object({
+      query: z.string(),
+      folders: z.array(z.string()).optional(),
+      includeTags: z.array(z.string()).optional(),
+      excludeTags: z.array(z.string()).optional(),
+      type: z.union([gifType, z.literal('all')]).optional(),
+      minUsage: z.number().optional(),
+      isFavorite: z.boolean().optional(),
+      addedAfter: z.coerce.date().optional(),
+      noFolder: z.boolean().optional(),
+      sortBy: z.enum(['relevance', 'recent', 'usage', 'name', 'size']).optional(),
+      sortOrder: z.enum(['asc', 'desc']).optional()
+    })
+  ]),
+  'search-in-folder': z.tuple([z.string(), z.string()]),
+  'get-suggested-tags': z.tuple([z.string()]),
+  'list-tags': z.tuple([]),
+  'rename-tag': z.tuple([z.string().min(1), z.string().min(1)]),
+  'delete-tag': z.tuple([z.string().min(1)]),
+
+  'send-gif': z.tuple([z.string()]),
+  'get-database-stats': z.tuple([]),
+  'get-settings': z.tuple([]),
+  'update-settings': z.tuple([
+    z.object({
+      theme: z.enum(['light', 'dark', 'auto']).optional(),
+      hotkey: z.string().min(1).optional(),
+      downloadDir: z.string().nullable().optional(),
+      autoPasteEnabled: z.boolean().optional()
+    })
+  ]),
+  'choose-directory': z.tuple([]),
+  'open-in-explorer': z.tuple([z.string()]),
+  'delete-all-gifs': z.tuple([]),
+  'get-main-window-maximized': z.tuple([])
+} satisfies Record<IpcChannel, z.ZodTuple>

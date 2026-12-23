@@ -3,8 +3,48 @@ import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import sharp from 'sharp'
-import { BookmarkedGif, GifFolderAssignment, GifItem, GifType, LocalGif } from '../../shared/types'
-import { getDatabaseManager } from '../database/Database'
+import { BookmarkedGif, GifItem, GifType, LocalGif } from '../../shared/types'
+import { getDatabaseManager, SqlBindValue } from '../database/Database'
+import log from '../logger'
+
+// Without this, libvips keeps source files memory-mapped/fd-cached after
+// processing completes, which causes EBUSY on unlink shortly after add on
+// Windows (e.g. deleting a gif right after it was imported).
+sharp.cache(false)
+
+interface LocalGifRow {
+  id: string
+  title: string | null
+  file_path: string
+  thumbnail_path: string
+  file_size: number
+  width: number
+  height: number
+  folder_id: string | null
+  tags: string
+  source_url: string | null
+  date_added: string
+  date_modified: string | null
+  times_used: number
+  last_used: string | null
+  is_favorite: number
+  notes: string | null
+}
+
+interface BookmarkedGifRow {
+  id: string
+  title: string | null
+  url: string
+  thumbnail_url: string | null
+  source: string
+  folder_id: string | null
+  tags: string
+  date_added: string
+  times_used: number
+  last_used: string | null
+  is_favorite: number
+  notes: string | null
+}
 
 export class GifOrganizer {
   private db = getDatabaseManager()
@@ -25,7 +65,8 @@ export class GifOrganizer {
   }
 
   async addLocalGif(options: {
-    filePath: string
+    fileName: string
+    fileData: Buffer
     title?: string
     folderId?: string
     tags?: string[]
@@ -34,9 +75,19 @@ export class GifOrganizer {
     const id = randomUUID()
     const now = new Date().toISOString()
 
-    const ext = path.extname(options.filePath)
+    const ext = path.extname(options.fileName) || '.gif'
     const newFilePath = path.join(this.gifsDir, `${id}${ext}`)
-    fs.copyFileSync(options.filePath, newFilePath)
+    fs.writeFileSync(newFilePath, options.fileData)
+
+    let width = 0
+    let height = 0
+    try {
+      const metadata = await sharp(newFilePath).metadata()
+      width = metadata.width ?? 0
+      height = metadata.height ?? 0
+    } catch (err) {
+      log.error('Failed to read image metadata:', err)
+    }
 
     const thumbnailPath = path.join(this.thumbnailsDir, `${id}.jpg`)
     try {
@@ -45,18 +96,15 @@ export class GifOrganizer {
         .flatten({ background: '#ffffff' })
         .jpeg({ quality: 80 })
         .toFile(thumbnailPath)
-      console.log('Thumbnail generated:', thumbnailPath)
+      log.info('Thumbnail generated:', thumbnailPath)
     } catch (err) {
-      console.error('Failed to generate thumbnail with sharp:', err)
+      log.error('Failed to generate thumbnail with sharp:', err)
       const fallbackThumbnailPath = path.join(this.thumbnailsDir, `${id}${ext}`)
       fs.copyFileSync(newFilePath, fallbackThumbnailPath)
-      console.log('Using GIF as thumbnail:', fallbackThumbnailPath)
+      log.info('Using GIF as thumbnail:', fallbackThumbnailPath)
     }
 
     const stats = fs.statSync(newFilePath)
-
-    const width = 0
-    const height = 0
 
     this.db.run(
       `INSERT INTO local_gifs 
@@ -86,14 +134,34 @@ export class GifOrganizer {
   }
 
   getLocalGif(id: string): LocalGif | null {
-    const row = this.db.get<any>('SELECT * FROM local_gifs WHERE id = ?', [id])
+    const row = this.db.get<LocalGifRow>('SELECT * FROM local_gifs WHERE id = ?', [id])
     if (!row) return null
     return this.mapRowToLocalGif(row)
   }
 
+  /** One-time backfill for rows added before sharp metadata probing existed (width/height were hardcoded to 0). */
+  async backfillMissingDimensions(): Promise<void> {
+    const rows = this.db.all<LocalGifRow>('SELECT * FROM local_gifs WHERE width = 0 OR height = 0')
+
+    for (const row of rows) {
+      try {
+        const metadata = await sharp(row.file_path).metadata()
+        if (!metadata.width || !metadata.height) continue
+
+        this.db.run('UPDATE local_gifs SET width = ?, height = ? WHERE id = ?', [
+          metadata.width,
+          metadata.height,
+          row.id
+        ])
+      } catch (err) {
+        log.error(`Failed to backfill dimensions for ${row.file_path}:`, err)
+      }
+    }
+  }
+
   async updateLocalGif(id: string, updates: Partial<LocalGif>): Promise<void> {
     const setClauses: string[] = []
-    const values: any[] = []
+    const values: SqlBindValue[] = []
 
     if (updates.title !== undefined) {
       setClauses.push('title = ?')
@@ -180,14 +248,14 @@ export class GifOrganizer {
   }
 
   getBookmark(id: string): BookmarkedGif | null {
-    const row = this.db.get<any>('SELECT * FROM bookmarked_gifs WHERE id = ?', [id])
+    const row = this.db.get<BookmarkedGifRow>('SELECT * FROM bookmarked_gifs WHERE id = ?', [id])
     if (!row) return null
     return this.mapRowToBookmark(row)
   }
 
   async updateBookmark(id: string, updates: Partial<BookmarkedGif>): Promise<void> {
     const setClauses: string[] = []
-    const values: any[] = []
+    const values: SqlBindValue[] = []
 
     if (updates.title !== undefined) {
       setClauses.push('title = ?')
@@ -217,6 +285,68 @@ export class GifOrganizer {
     this.db.run(`UPDATE bookmarked_gifs SET ${setClauses.join(', ')} WHERE id = ?`, values)
   }
 
+  /**
+   * Renames a tag across every local gif and bookmark that has it. If a gif
+   * already has both `oldTag` and `newTag`, the result has `newTag` once —
+   * this merges rather than blindly string-replacing.
+   */
+  async renameTagGlobally(oldTag: string, newTag: string): Promise<{ updatedCount: number }> {
+    if (oldTag === newTag) return { updatedCount: 0 }
+
+    let updatedCount = 0
+
+    this.db.transaction(() => {
+      updatedCount += this.rewriteTagsInTable('local_gifs', (tags) =>
+        renameTagInList(tags, oldTag, newTag)
+      )
+      updatedCount += this.rewriteTagsInTable('bookmarked_gifs', (tags) =>
+        renameTagInList(tags, oldTag, newTag)
+      )
+    })
+
+    return { updatedCount }
+  }
+
+  /** Removes a tag from every local gif and bookmark that has it. */
+  async deleteTagGlobally(tag: string): Promise<{ updatedCount: number }> {
+    let updatedCount = 0
+
+    this.db.transaction(() => {
+      updatedCount += this.rewriteTagsInTable('local_gifs', (tags) =>
+        tags.includes(tag) ? tags.filter((t) => t !== tag) : null
+      )
+      updatedCount += this.rewriteTagsInTable('bookmarked_gifs', (tags) =>
+        tags.includes(tag) ? tags.filter((t) => t !== tag) : null
+      )
+    })
+
+    return { updatedCount }
+  }
+
+  /**
+   * Applies `transform` to every row's parsed tag array in `table`; rows
+   * where `transform` returns null are left untouched. Returns the number of
+   * rows actually modified.
+   */
+  private rewriteTagsInTable(
+    table: 'local_gifs' | 'bookmarked_gifs',
+    transform: (tags: string[]) => string[] | null
+  ): number {
+    const rows = this.db.all<{ id: string; tags: string }>(`SELECT id, tags FROM ${table}`)
+    let updated = 0
+
+    for (const row of rows) {
+      const currentTags: string[] = JSON.parse(row.tags || '[]')
+      const nextTags = transform(currentTags)
+      if (nextTags === null) continue
+
+      this.db.run(`UPDATE ${table} SET tags = ? WHERE id = ?`, [JSON.stringify(nextTags), row.id])
+      updated++
+    }
+
+    return updated
+  }
+
   async deleteBookmark(id: string): Promise<void> {
     this.db.transaction(() => {
       this.db.run('DELETE FROM gif_folder_assignments WHERE gif_id = ? AND gif_type = ?', [
@@ -238,8 +368,9 @@ export class GifOrganizer {
          VALUES (?, ?, ?, ?, ?)`,
         [assignmentId, gifId, folderId, gifType, now]
       )
-    } catch (error: any) {
-      if (!error.message.includes('UNIQUE constraint failed')) {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!message.includes('UNIQUE constraint failed')) {
         throw error
       }
     }
@@ -265,7 +396,7 @@ export class GifOrganizer {
   getGifsInFolder(folderId: string, recursive: boolean = false): GifItem[] {
     const gifs: GifItem[] = []
 
-    const localRows = this.db.all<any>(
+    const localRows = this.db.all<LocalGifRow>(
       `SELECT lg.* FROM local_gifs lg
        JOIN gif_folder_assignments gfa ON lg.id = gfa.gif_id
        WHERE gfa.folder_id = ? AND gfa.gif_type = 'local'
@@ -274,7 +405,7 @@ export class GifOrganizer {
     )
     gifs.push(...localRows.map(this.mapRowToLocalGif))
 
-    const bookmarkRows = this.db.all<any>(
+    const bookmarkRows = this.db.all<BookmarkedGifRow>(
       `SELECT bg.* FROM bookmarked_gifs bg
        JOIN gif_folder_assignments gfa ON bg.id = gfa.gif_id
        WHERE gfa.folder_id = ? AND gfa.gif_type = 'bookmark'
@@ -291,6 +422,42 @@ export class GifOrganizer {
       }
     }
 
+    // A gif can be assigned to both a folder and one of its descendants (the
+    // many-to-many join table has no notion of hierarchy), so a recursive
+    // listing can otherwise return the same gif once per assignment.
+    const seen = new Set<string>()
+    return gifs.filter((gif) => {
+      const key = `${gif.type}:${gif.id}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }
+
+  /** Gifs with no folder assignment at all — the "Unsorted" system folder. */
+  getUnorganizedGifs(): GifItem[] {
+    const gifs: GifItem[] = []
+
+    const localRows = this.db.all<LocalGifRow>(
+      `SELECT lg.* FROM local_gifs lg
+       WHERE NOT EXISTS (
+         SELECT 1 FROM gif_folder_assignments gfa
+         WHERE gfa.gif_id = lg.id AND gfa.gif_type = 'local'
+       )
+       ORDER BY lg.date_added DESC`
+    )
+    gifs.push(...localRows.map(this.mapRowToLocalGif))
+
+    const bookmarkRows = this.db.all<BookmarkedGifRow>(
+      `SELECT bg.* FROM bookmarked_gifs bg
+       WHERE NOT EXISTS (
+         SELECT 1 FROM gif_folder_assignments gfa
+         WHERE gfa.gif_id = bg.id AND gfa.gif_type = 'bookmark'
+       )
+       ORDER BY bg.date_added DESC`
+    )
+    gifs.push(...bookmarkRows.map(this.mapRowToBookmark))
+
     return gifs
   }
 
@@ -299,7 +466,9 @@ export class GifOrganizer {
     const stack: string[] = [folderId]
     while (stack.length > 0) {
       const current = stack.pop()!
-      const children = this.db.all<any>('SELECT id FROM folders WHERE parent_id = ?', [current])
+      const children = this.db.all<{ id: string }>('SELECT id FROM folders WHERE parent_id = ?', [
+        current
+      ])
       for (const child of children) {
         ids.push(child.id)
         stack.push(child.id)
@@ -327,12 +496,14 @@ export class GifOrganizer {
   }
 
   getAllLocalGifs(): LocalGif[] {
-    const rows = this.db.all<any>('SELECT * FROM local_gifs ORDER BY date_added DESC')
+    const rows = this.db.all<LocalGifRow>('SELECT * FROM local_gifs ORDER BY date_added DESC')
     return rows.map(this.mapRowToLocalGif)
   }
 
   getAllBookmarks(): BookmarkedGif[] {
-    const rows = this.db.all<any>('SELECT * FROM bookmarked_gifs ORDER BY date_added DESC')
+    const rows = this.db.all<BookmarkedGifRow>(
+      'SELECT * FROM bookmarked_gifs ORDER BY date_added DESC'
+    )
     return rows.map(this.mapRowToBookmark)
   }
 
@@ -347,27 +518,25 @@ export class GifOrganizer {
     this.db.run('DELETE FROM local_gifs')
     this.db.run('DELETE FROM bookmarked_gifs')
 
-    await new Promise((resolve) => setTimeout(resolve, 100))
-
     for (const gif of allLocal) {
       try {
         if (fs.existsSync(gif.filePath)) {
           fs.unlinkSync(gif.filePath)
         }
       } catch (error) {
-        console.error(`Failed to delete GIF file: ${gif.filePath}`, error)
+        log.error(`Failed to delete GIF file: ${gif.filePath}`, error)
       }
       try {
         if (fs.existsSync(gif.thumbnailPath)) {
           fs.unlinkSync(gif.thumbnailPath)
         }
       } catch (error) {
-        console.error(`Failed to delete thumbnail: ${gif.thumbnailPath}`, error)
+        log.error(`Failed to delete thumbnail: ${gif.thumbnailPath}`, error)
       }
     }
   }
 
-  private mapRowToLocalGif(row: any): LocalGif {
+  private mapRowToLocalGif(row: LocalGifRow): LocalGif {
     return {
       type: 'local',
       id: row.id,
@@ -389,7 +558,7 @@ export class GifOrganizer {
     }
   }
 
-  private mapRowToBookmark(row: any): BookmarkedGif {
+  private mapRowToBookmark(row: BookmarkedGifRow): BookmarkedGif {
     return {
       type: 'bookmark',
       id: row.id,
@@ -406,4 +575,14 @@ export class GifOrganizer {
       notes: row.notes
     }
   }
+}
+
+/**
+ * Renames `oldTag` to `newTag` within one gif's tag list, merging (deduping)
+ * if `newTag` is already present. Returns null if `oldTag` isn't in the list.
+ */
+function renameTagInList(tags: string[], oldTag: string, newTag: string): string[] | null {
+  if (!tags.includes(oldTag)) return null
+  const withoutOld = tags.filter((t) => t !== oldTag && t !== newTag)
+  return [...withoutOld, newTag]
 }

@@ -1,101 +1,130 @@
-import { ipcMain } from 'electron'
+import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
+import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
 import { BookmarkedGif, LocalGif } from '../shared/types'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
+import { updateAccelerator } from './globalShortcutManager'
+import { ipcSchemas } from './ipc-schemas'
+import log from './logger'
+import { copyFileToClipboard, pasteToLastFocusedWindow } from './pasteAutomation'
 import { EnhancedSearch } from './services/EnhancedSearch'
 import { FolderManager } from './services/FolderManager'
 import { GifOrganizer } from './services/GifOrganizer'
-import { SmartFolderManager } from './services/SmartFolderManager'
+import { SettingsManager } from './services/SettingsManager'
 
 let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
-let smartFolderManager: SmartFolderManager
 let enhancedSearch: EnhancedSearch
+let settingsManager: SettingsManager
+let mainWindowGetter: () => BrowserWindow | null = () => null
+
+/** Lets index.ts (which owns the actual BrowserWindow instance) supply it here without a circular import — same pattern as setOverlayWindowGetter in pasteAutomation.ts. */
+export function setMainWindowGetter(getter: () => BrowserWindow | null): void {
+  mainWindowGetter = getter
+}
 
 export async function initializeServices() {
   await initializeDatabase()
 
   folderManager = new FolderManager()
   gifOrganizer = new GifOrganizer()
-  smartFolderManager = new SmartFolderManager(gifOrganizer)
   enhancedSearch = new EnhancedSearch(gifOrganizer)
+  settingsManager = new SettingsManager()
 
-  console.log('Services initialized')
+  await gifOrganizer.backfillMissingDimensions()
+
+  log.info('Services initialized')
+}
+
+export function getSettingsManager(): SettingsManager {
+  return settingsManager
+}
+
+/**
+ * Registers a validated, error-safe ipcMain.handle for one channel. Args are
+ * parsed against the channel's zod schema before `fn` runs, and any thrown
+ * error is converted to a discriminated IpcResult instead of rejecting the
+ * IPC promise with a raw stack trace visible to the renderer.
+ */
+function handle<C extends IpcChannel>(
+  channel: C,
+  fn: (
+    ...args: IpcChannels[C]['args']
+  ) => Promise<IpcChannels[C]['result']> | IpcChannels[C]['result']
+): void {
+  ipcMain.handle(
+    channel,
+    async (_event, ...rawArgs): Promise<IpcResult<IpcChannels[C]['result']>> => {
+      try {
+        const args = ipcSchemas[channel].parse(rawArgs) as IpcChannels[C]['args']
+        const data = await fn(...args)
+        return { ok: true, data }
+      } catch (error) {
+        log.error(`[ipc:${channel}]`, error)
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+  )
 }
 
 export function registerIpcHandlers() {
   // ======================================================================== Folder
-  ipcMain.handle('get-folder-tree', async () => {
+  handle('get-folder-tree', async () => {
     return folderManager.getFolderTree()
   })
 
-  ipcMain.handle('create-folder', async (_, options) => {
+  handle('create-folder', async (options) => {
     return await folderManager.createFolder(options)
   })
 
-  ipcMain.handle('update-folder', async (_, id, updates) => {
+  handle('update-folder', async (id, updates) => {
     return await folderManager.updateFolder(id, updates)
   })
 
-  ipcMain.handle('delete-folder', async (_, id, deleteGifs = false) => {
+  handle('delete-folder', async (id, deleteGifs = false) => {
     return await folderManager.deleteFolder(id, deleteGifs)
   })
 
-  ipcMain.handle('empty-folder', async (_, id) => {
+  handle('empty-folder', async (id) => {
     return await folderManager.emptyFolder(id)
   })
 
-  ipcMain.handle('move-folder', async (_, id, newParentId) => {
-    return await folderManager.moveFolder(id, newParentId)
+  handle('move-folder', async (id, newParentId, beforeFolderId) => {
+    return await folderManager.moveFolder(id, newParentId, beforeFolderId)
   })
 
-  ipcMain.handle('get-folder-path', async (_, folderId) => {
+  handle('get-folder-path', async (folderId) => {
     return await folderManager.getFolderPath(folderId)
   })
 
-  ipcMain.handle('rename-folder', async (_, id, newName) => {
+  handle('rename-folder', async (id, newName) => {
     return await folderManager.updateFolder(id, { name: newName })
   })
 
   // ======================================================================== GIFs
 
-  ipcMain.handle('add-local-gif', async (_, options) => {
+  handle('add-local-gif', async (options) => {
     const { fileName, fileData, folderId } = options
 
-    const { tmpdir } = require('os')
-    const { join } = require('path')
-    const { writeFileSync } = require('fs')
-    const tempPath = join(tmpdir(), fileName)
-
-    writeFileSync(tempPath, Buffer.from(fileData))
-
-    const result = await gifOrganizer.addLocalGif({
-      filePath: tempPath,
-      folderId
+    return await gifOrganizer.addLocalGif({
+      fileName,
+      fileData: Buffer.from(fileData),
+      folderId: folderId ?? undefined
     })
-
-    const { unlinkSync } = require('fs')
-    try {
-      unlinkSync(tempPath)
-    } catch (error) {
-      console.error('Failed to clean up temp file:', error)
-    }
-
-    return result
   })
 
-  ipcMain.handle('add-bookmark', async (_, options) => {
+  handle('add-bookmark', async (options) => {
     return await gifOrganizer.addBookmark(options)
   })
 
-  ipcMain.handle('update-local-gif', async (_, id, updates) => {
-    return await gifOrganizer.updateLocalGif(id, updates)
+  handle('update-local-gif', async (id, updates) => {
+    return await gifOrganizer.updateLocalGif(id, updates as Partial<LocalGif>)
   })
 
-  ipcMain.handle('update-bookmark', async (_, id, updates) => {
-    return await gifOrganizer.updateBookmark(id, updates)
+  handle('update-bookmark', async (id, updates) => {
+    return await gifOrganizer.updateBookmark(id, updates as Partial<BookmarkedGif>)
   })
 
-  ipcMain.handle('delete-gif', async (_, id, type) => {
+  handle('delete-gif', async (id, type) => {
     if (type === 'local') {
       return await gifOrganizer.deleteLocalGif(id)
     } else {
@@ -103,7 +132,7 @@ export function registerIpcHandlers() {
     }
   })
 
-  ipcMain.handle('toggle-favorite', async (_, id, type) => {
+  handle('toggle-favorite', async (id, type) => {
     const gif = type === 'local' ? gifOrganizer.getLocalGif(id) : gifOrganizer.getBookmark(id)
 
     if (!gif) return
@@ -117,19 +146,19 @@ export function registerIpcHandlers() {
     }
   })
 
-  ipcMain.handle('assign-to-folder', async (_, gifId, folderId, gifType) => {
+  handle('assign-to-folder', async (gifId, folderId, gifType) => {
     return await gifOrganizer.assignToFolder(gifId, folderId, gifType)
   })
 
-  ipcMain.handle('remove-from-folder', async (_, gifId, folderId) => {
+  handle('remove-from-folder', async (gifId, folderId) => {
     return await gifOrganizer.removeFromFolder(gifId, folderId)
   })
 
-  ipcMain.handle('get-gifs-in-folder', async (_, folderId, recursive = false) => {
+  handle('get-gifs-in-folder', async (folderId, recursive = false) => {
     return gifOrganizer.getGifsInFolder(folderId, recursive)
   })
 
-  ipcMain.handle('get-gif-details', async (_, gifId) => {
+  handle('get-gif-details', async (gifId) => {
     let gif: LocalGif | BookmarkedGif | null = gifOrganizer.getLocalGif(gifId)
     let type: 'local' | 'bookmark' = 'local'
 
@@ -141,45 +170,41 @@ export function registerIpcHandlers() {
     if (!gif) return null
 
     const folderIds = gifOrganizer.getGifFolders(gifId, type)
-    const folders = folderIds.map((id) => folderManager.getFolder(id)).filter(Boolean)
+    const folders = folderIds.map((id) => folderManager.getFolder(id)).filter((f) => f !== null)
 
     return { gif, folders }
   })
 
   // ======================================================================== Search
 
-  ipcMain.handle('search-gifs', async (_, options) => {
+  handle('search-gifs', async (options) => {
     return await enhancedSearch.search(options)
   })
 
-  ipcMain.handle('search-in-folder', async (_, folderId, query) => {
+  handle('search-in-folder', async (folderId, query) => {
     const items = await enhancedSearch.searchInFolder(folderId, query)
     return { items, totalCount: items.length }
   })
 
-  ipcMain.handle('get-suggested-tags', async (_, input) => {
+  handle('get-suggested-tags', async (input) => {
     return enhancedSearch.getSuggestedTags(input)
   })
 
-  // ======================================================================== Smart Folders
-
-  ipcMain.handle('create-smart-folder', async (_, folderId, rules) => {
-    return await smartFolderManager.createSmartFolder(folderId, rules)
+  handle('list-tags', async () => {
+    return enhancedSearch.getAllTagsWithCounts()
   })
 
-  ipcMain.handle('refresh-smart-folder', async (_, folderId) => {
-    return await smartFolderManager.refreshSmartFolder(folderId)
+  handle('rename-tag', async (oldTag, newTag) => {
+    return await gifOrganizer.renameTagGlobally(oldTag, newTag)
   })
 
-  ipcMain.handle('refresh-all-smart-folders', async () => {
-    return await smartFolderManager.refreshAllSmartFolders()
+  handle('delete-tag', async (tag) => {
+    return await gifOrganizer.deleteTagGlobally(tag)
   })
 
   // ======================================================================== Utility
 
-  ipcMain.handle('send-gif', async (_, gifId) => {
-    console.log('Sending GIF:', gifId)
-
+  handle('send-gif', async (gifId) => {
     let gif: LocalGif | BookmarkedGif | null = gifOrganizer.getLocalGif(gifId)
     let type: 'local' | 'bookmark' = 'local'
 
@@ -188,37 +213,107 @@ export function registerIpcHandlers() {
       type = 'bookmark'
     }
 
-    if (gif) {
-      await gifOrganizer.incrementUsage(gifId, type)
-      return { success: true, method: 'clipboard' }
+    if (!gif) {
+      return { success: false, method: 'clipboard' as const, error: 'GIF not found' }
     }
 
-    return { success: false, error: 'GIF not found' }
-  })
+    try {
+      if (type === 'local') {
+        // nativeImage only reliably decodes PNG/JPEG (GIF support is not
+        // guaranteed), and even when it does decode, clipboard.writeImage()
+        // copies a static bitmap — animation would be lost either way. On
+        // Windows, put the actual file on the clipboard instead (the same
+        // as copying it in Explorer), so pasting attaches the real animated
+        // GIF.
+        if (process.platform === 'win32') {
+          const result = await copyFileToClipboard((gif as LocalGif).filePath)
+          if (!result.ok) {
+            throw new Error(result.error || 'Failed to copy GIF file to clipboard')
+          }
+        } else {
+          const image = nativeImage.createFromPath((gif as LocalGif).filePath)
+          if (image.isEmpty()) {
+            throw new Error('Failed to load image data for clipboard')
+          }
+          clipboard.writeImage(image)
+        }
+      } else {
+        clipboard.writeText((gif as BookmarkedGif).url)
+      }
+    } catch (error) {
+      return {
+        success: false,
+        method: 'clipboard' as const,
+        error: error instanceof Error ? error.message : String(error)
+      }
+    }
 
-  ipcMain.handle('check-discord-status', async () => {
-    return 'Not Connected'
+    await gifOrganizer.incrementUsage(gifId, type)
+
+    if (settingsManager.getAll().autoPasteEnabled) {
+      // Awaited (not fire-and-forget) so it completes — and hides the overlay
+      // itself — before this handler returns and the renderer calls
+      // overlay.close(). Auto-paste needs the overlay to remain the foreground
+      // window while it restores focus to the target (see pasteToLastFocusedWindow);
+      // letting the renderer hide it first would break that. Failures are
+      // swallowed: the GIF is already on the clipboard for a manual paste.
+      try {
+        const result = await pasteToLastFocusedWindow()
+        if (!result.ok) {
+          log.warn('[send-gif] Auto-paste did not run:', result.error)
+        }
+      } catch (error) {
+        log.error('[send-gif] Auto-paste failed:', error)
+      }
+    }
+
+    return { success: true, method: 'clipboard' as const }
   })
 
   // ======================================================================== Misc
 
-  ipcMain.handle('get-database-stats', async () => {
+  handle('get-database-stats', async () => {
     return getDatabaseManager().getStats()
   })
 
-  ipcMain.handle('open-settings', async () => {
-    console.log('Opening settings...')
+  handle('get-settings', async () => {
+    return settingsManager.getAll()
   })
 
-  ipcMain.handle('open-in-explorer', async (_, filePath) => {
-    const { shell } = require('electron')
+  handle('update-settings', async (updates) => {
+    if (updates.hotkey !== undefined) {
+      const ok = updateAccelerator(updates.hotkey)
+      if (!ok) {
+        throw new Error(
+          'Failed to register hotkey — it may already be in use by another application'
+        )
+      }
+    }
+
+    for (const [key, value] of Object.entries(updates)) {
+      settingsManager.set(key as keyof typeof updates, value as never)
+    }
+
+    return settingsManager.getAll()
+  })
+
+  handle('choose-directory', async () => {
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  handle('open-in-explorer', async (filePath) => {
     shell.showItemInFolder(filePath)
   })
 
-  ipcMain.handle('delete-all-gifs', async () => {
+  handle('delete-all-gifs', async () => {
     await gifOrganizer.deleteAllGifs()
-    return { success: true }
   })
 
-  console.log('IPC handlers registered')
+  handle('get-main-window-maximized', async () => {
+    return mainWindowGetter()?.isMaximized() ?? false
+  })
+
+  log.info('IPC handlers registered')
 }

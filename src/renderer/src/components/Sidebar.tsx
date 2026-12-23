@@ -3,16 +3,16 @@ import {
   Badge,
   Box,
   Button,
-  Divider,
   Group,
   Modal,
-  Paper,
   Stack,
   Text,
   TextInput,
+  useComputedColorScheme,
   useMantineTheme
 } from '@mantine/core'
 import { useForm } from '@mantine/form'
+import { notifications } from '@mantine/notifications'
 import {
   IconChevronDown,
   IconChevronRight,
@@ -23,19 +23,25 @@ import {
   IconInfinity,
   IconLayoutGrid,
   IconStar,
+  IconTags,
   IconTrash
 } from '@tabler/icons-react'
-import { useEffect, useRef, useState } from 'react'
-import { useDrag, useDrop } from 'react-dnd'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDrag, useDragLayer, useDrop } from 'react-dnd'
+import { getEmptyImage } from 'react-dnd-html5-backend'
 import { Folder, FolderTreeNode, SYSTEM_FOLDERS } from '../../../shared/types'
+import { getDashboardGlassPanelStyle } from '../theme/glass'
+import './Sidebar.css'
+import { SectionLabel } from './SectionLabel'
 
 interface SidebarProps {
   currentFolderId: string | null
   onFolderSelect: (folderId: string | null) => void
-  onCreateFolder?: () => void
+  onOpenTagManager: () => void
 }
 
-export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: SidebarProps) {
+export function Sidebar({ currentFolderId, onFolderSelect, onOpenTagManager }: SidebarProps) {
+  const computedColorScheme = useComputedColorScheme('light')
   const [folderTree, setFolderTree] = useState<FolderTreeNode[]>([])
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
@@ -47,14 +53,14 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
     }
   })
 
-  useEffect(() => {
-    loadFolderTree()
+  const loadFolderTree = useCallback(async () => {
+    const tree = await window.api.folders.getTree()
+    setFolderTree(tree)
   }, [])
 
-  const loadFolderTree = async () => {
-    const tree = await window.electron.invoke('get-folder-tree')
-    setFolderTree(tree)
-  }
+  useEffect(() => {
+    loadFolderTree()
+  }, [loadFolderTree])
 
   const toggleFolder = (folderId: string) => {
     const newExpanded = new Set(expandedFolders)
@@ -68,24 +74,28 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
 
   return (
     <>
-      <Paper
-        withBorder
-        style={{ width: 280, height: '100%', display: 'flex', flexDirection: 'column' }}
+      <FolderDragLayer />
+      <Box
+        style={{
+          width: 280,
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          ...getDashboardGlassPanelStyle(computedColorScheme),
+          borderWidth: 0,
+          borderRightWidth: 1,
+          borderStyle: 'solid'
+        }}
       >
-        <Stack px="xs" py="md" flex={1}>
-          <Divider
-            label={
-              <Text size="xs" fw={700} tt="uppercase">
-                System Folders
-              </Text>
-            }
-          />
+        <Stack px="xs" py="md" gap="xs" flex={1}>
+          <SectionLabel>System Folders</SectionLabel>
           <Stack gap={5}>
             <FolderItem
               folder={{
                 ...SYSTEM_FOLDERS.ALL,
                 name: 'All GIFs',
                 parentId: null,
+                color: '',
                 position: 0,
                 createdAt: new Date(),
                 updatedAt: new Date()
@@ -100,6 +110,7 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
                 ...SYSTEM_FOLDERS.FAVORITES,
                 name: 'Favorites',
                 parentId: null,
+                color: '',
                 position: 1,
                 createdAt: new Date(),
                 updatedAt: new Date()
@@ -115,6 +126,7 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
                 ...SYSTEM_FOLDERS.RECENT,
                 name: 'Recent',
                 parentId: null,
+                color: '',
                 position: 2,
                 createdAt: new Date(),
                 updatedAt: new Date()
@@ -129,6 +141,7 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
                 ...SYSTEM_FOLDERS.UNORGANIZED,
                 name: 'Unsorted',
                 parentId: null,
+                color: '',
                 position: 3,
                 createdAt: new Date(),
                 updatedAt: new Date()
@@ -140,13 +153,7 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
             />
           </Stack>
 
-          <Divider
-            label={
-              <Text size="xs" fw={700} tt="uppercase">
-                My Folders
-              </Text>
-            }
-          />
+          <SectionLabel>My Folders</SectionLabel>
 
           <Stack gap={5}>
             {folderTree
@@ -170,6 +177,7 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
                   expandedFolders={expandedFolders}
                 />
               ))}
+            <FolderListEndDropZone parentId={null} onMove={loadFolderTree} />
           </Stack>
         </Stack>
 
@@ -182,8 +190,17 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
           >
             New Folder
           </Button>
+          <Button
+            fullWidth
+            variant="light"
+            leftSection={<IconTags size={16} />}
+            onClick={onOpenTagManager}
+            mt="xs"
+          >
+            Manage Tags
+          </Button>
         </Box>
-      </Paper>
+      </Box>
       <Modal
         opened={modalOpen}
         onClose={() => {
@@ -191,21 +208,25 @@ export function Sidebar({ currentFolderId, onFolderSelect, onCreateFolder }: Sid
           reset()
         }}
         title="Create New Folder"
-        radius="md"
+        radius="lg"
         centered
       >
         <form
           onSubmit={onSubmit(async (values) => {
             setCreating(true)
             try {
-              const result = await window.electron.invoke('create-folder', {
+              await window.api.folders.create({
                 name: values.folderName.trim()
               })
               setModalOpen(false)
               reset()
               await loadFolderTree()
             } catch (error) {
-              alert('Failed to create folder: ' + error)
+              notifications.show({
+                color: 'red',
+                title: 'Failed to create folder',
+                message: String(error)
+              })
             } finally {
               setCreating(false)
             }
@@ -253,7 +274,7 @@ function FolderItem({
     <Button
       fullWidth
       variant={isActive ? 'light' : 'subtle'}
-      color={isActive ? color || 'blue' : color || 'gray'}
+      color={isActive ? color || 'accent' : color || 'gray'}
       onClick={onClick}
       leftSection={<Icon size={18} />}
       rightSection={
@@ -293,6 +314,50 @@ interface DragItem {
 
 const FOLDER_DND_TYPE = 'FOLDER'
 
+/**
+ * Renders the folder-being-dragged pill exactly at the cursor, replacing the
+ * native HTML5 drag ghost (hidden via getEmptyImage() in FolderTreeItem's
+ * useDrag) which can render badly offset in this frameless window.
+ */
+function FolderDragLayer() {
+  const { item, isDragging, currentOffset } = useDragLayer((monitor) => ({
+    item: monitor.getItem() as DragItem | null,
+    itemType: monitor.getItemType(),
+    currentOffset: monitor.getClientOffset(),
+    isDragging: monitor.isDragging() && monitor.getItemType() === FOLDER_DND_TYPE
+  }))
+
+  if (!isDragging || !currentOffset || !item) return null
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        pointerEvents: 'none',
+        zIndex: 1000,
+        top: 0,
+        left: 0,
+        transform: `translate(${currentOffset.x + 12}px, ${currentOffset.y + 12}px)`
+      }}
+    >
+      <Group
+        gap={6}
+        px="sm"
+        py={4}
+        style={{
+          borderRadius: 6,
+          background: 'var(--mantine-color-body)',
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+          border: '1px solid var(--mantine-color-default-border)'
+        }}
+      >
+        <IconFolder size={16} />
+        <Text size="sm">{item.folderName}</Text>
+      </Group>
+    </div>
+  )
+}
+
 function FolderTreeItem({
   node,
   depth,
@@ -309,7 +374,6 @@ function FolderTreeItem({
 
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState(node.folder.name)
-  const [hovered, setHovered] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -323,15 +387,19 @@ function FolderTreeItem({
     const newName = editName.trim()
     if (newName && newName !== node.folder.name) {
       try {
-        await window.electron.invoke('rename-folder', node.folder.id, newName)
+        await window.api.folders.rename(node.folder.id, newName)
       } catch (error) {
-        alert('Failed to rename folder: ' + error)
+        notifications.show({
+          color: 'red',
+          title: 'Failed to rename folder',
+          message: String(error)
+        })
       }
     }
     setEditing(false)
   }
 
-  const [{ isDragging }, dragRef] = useDrag({
+  const [{ isDragging }, dragRef, dragPreviewRef] = useDrag({
     type: FOLDER_DND_TYPE,
     item: { type: FOLDER_DND_TYPE, folderId: node.folder.id, folderName: node.folder.name },
     collect: (monitor) => ({
@@ -339,17 +407,30 @@ function FolderTreeItem({
     })
   })
 
+  // The browser's native HTML5 drag ghost can render badly offset from the
+  // cursor (worse in this frameless window with a -webkit-app-region: drag
+  // title bar). Hiding it and drawing our own preview via FolderDragLayer
+  // (positioned from the DnD monitor's actual client offset) sidesteps that
+  // entirely instead of chasing the native image's positioning quirks.
+  useEffect(() => {
+    dragPreviewRef(getEmptyImage(), { captureDraggingState: true })
+  }, [dragPreviewRef])
+
   const [{ isOver, canDrop }, dropRef] = useDrop({
     accept: FOLDER_DND_TYPE,
     canDrop: (item: DragItem) => item.folderId !== node.folder.id && depth < 3,
     drop: async (item: DragItem) => {
       if (item.folderId !== node.folder.id && depth < 3) {
         try {
-          await window.electron.invoke('move-folder', item.folderId, node.folder.id)
+          await window.api.folders.move(item.folderId, node.folder.id)
           await onMove()
         } catch (error) {
           console.error('Error moving folder:', error)
-          alert('Failed to move folder: ' + error)
+          notifications.show({
+            color: 'red',
+            title: 'Failed to move folder',
+            message: String(error)
+          })
         }
       }
     },
@@ -364,8 +445,20 @@ function FolderTreeItem({
     canDrop: (item: DragItem) => item.folderId !== node.folder.id,
     drop: async (item: DragItem) => {
       const parentId = depth === 0 ? null : node.folder.parentId
-      await window.electron.invoke('move-folder', item.folderId, parentId)
-      await onMove()
+      try {
+        // beforeFolderId places the dragged folder immediately above this
+        // node in its (new) sibling list — without it, "position" never
+        // changes and this drop would silently do nothing when the folder
+        // is already under the same parent.
+        await window.api.folders.move(item.folderId, parentId, node.folder.id)
+        await onMove()
+      } catch (error) {
+        notifications.show({
+          color: 'red',
+          title: 'Failed to move folder',
+          message: String(error)
+        })
+      }
     },
     collect: (monitor) => ({
       isOverLift: monitor.isOver({ shallow: true }),
@@ -389,11 +482,7 @@ function FolderTreeItem({
           transition: 'height 0.15s, background 0.15s, marginBottom 0.15s'
         }}
       />
-      <Group
-        style={{ position: 'relative' }}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-      >
+      <Group className="folder-tree-row" style={{ position: 'relative' }}>
         <Button
           ref={(el) => {
             dragRef(el)
@@ -468,13 +557,11 @@ function FolderTreeItem({
           )}
         </Button>
         <Group
+          className="folder-row-actions"
           style={{
             position: 'absolute',
             right: 5,
-            top: '50%',
-            opacity: hovered ? 1 : 0,
-            transform: `translateY(-50%) ${hovered ? 'translateX(0)' : 'translateX(20px)'}`,
-            transition: 'opacity 0.3s, transform 0.3s'
+            top: '50%'
           }}
         >
           <ActionIcon size="md" variant="subtle" onClick={() => setShowDeleteModal(true)}>
@@ -487,7 +574,7 @@ function FolderTreeItem({
         onClose={() => setShowDeleteModal(false)}
         title={`Manage "${node.folder.name}"`}
         centered
-        radius="md"
+        radius="lg"
       >
         <Stack gap="sm">
           <Text>What do you want to do with it?</Text>
@@ -499,10 +586,15 @@ function FolderTreeItem({
               onClick={async () => {
                 try {
                   setDeleteLoading(true)
-                  await window.electron.invoke('delete-folder', node.folder.id, true)
+                  await window.api.folders.delete(node.folder.id, true)
                   setShowDeleteModal(false)
                 } catch (error) {
                   console.error('Failed to delete folder:', error)
+                  notifications.show({
+                    color: 'red',
+                    title: 'Failed to delete folder',
+                    message: String(error)
+                  })
                 } finally {
                   setDeleteLoading(false)
                   setShowDeleteModal(false)
@@ -524,10 +616,15 @@ function FolderTreeItem({
                 }
                 try {
                   setDeleteLoading(true)
-                  await window.electron.invoke('empty-folder', node.folder.id)
+                  await window.api.folders.empty(node.folder.id)
                   setShowDeleteModal(false)
                 } catch (error) {
                   console.error('Failed to empty folder:', error)
+                  notifications.show({
+                    color: 'red',
+                    title: 'Failed to empty folder',
+                    message: String(error)
+                  })
                 } finally {
                   setDeleteLoading(false)
                   setShowDeleteModal(false)
@@ -557,8 +654,50 @@ function FolderTreeItem({
               expandedFolders={expandedFolders}
             />
           ))}
+          <FolderListEndDropZone parentId={node.folder.id} onMove={onMove} />
         </Stack>
       )}
     </Stack>
+  )
+}
+
+interface FolderListEndDropZoneProps {
+  parentId: string | null
+  onMove: () => void
+}
+
+/** Drop target for appending a dragged folder to the end of a sibling list — the per-item drop zones above each FolderTreeItem only support inserting before that item. */
+function FolderListEndDropZone({ parentId, onMove }: FolderListEndDropZoneProps) {
+  const [{ isOver }, dropRef] = useDrop({
+    accept: FOLDER_DND_TYPE,
+    drop: async (item: DragItem) => {
+      try {
+        await window.api.folders.move(item.folderId, parentId, null)
+        await onMove()
+      } catch (error) {
+        notifications.show({
+          color: 'red',
+          title: 'Failed to move folder',
+          message: String(error)
+        })
+      }
+    },
+    collect: (monitor) => ({
+      isOver: monitor.isOver()
+    })
+  })
+
+  return (
+    <Box
+      ref={(el) => {
+        if (el) dropRef(el)
+      }}
+      style={{
+        height: isOver ? 6 : 4,
+        background: isOver ? 'gray' : 'transparent',
+        borderRadius: 4,
+        transition: 'height 0.15s, background 0.15s'
+      }}
+    />
   )
 }

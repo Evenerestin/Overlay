@@ -4,19 +4,19 @@ import {
   Badge,
   Box,
   Button,
-  Divider,
   Group,
   Image,
-  Loader,
-  Paper,
+  Skeleton,
   Stack,
   Text,
-  TextInput
+  useComputedColorScheme,
+  useMantineTheme
 } from '@mantine/core'
+import { modals } from '@mantine/modals'
+import { notifications } from '@mantine/notifications'
 import {
   IconChartBar,
   IconCopy,
-  IconEdit,
   IconFolder,
   IconFolderOpen,
   IconInfoCircle,
@@ -28,18 +28,48 @@ import {
   IconTrash,
   IconX
 } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
-import { Folder, GifItem } from '../../../shared/types'
+import { useCallback, useEffect, useState } from 'react'
+import { Folder, GifItem, GifType } from '../../../shared/types'
+import { getDashboardGlassPanelStyle } from '../theme/glass'
+import { formatDate, formatFileSize } from '../utils/format'
+import { FolderPickerMenu } from './FolderPickerMenu'
+import { TagEditorModal } from './TagEditorModal'
 
 interface DetailsPanelProps {
   selectedGifs: string[]
   onClose: () => void
+  onMutated?: () => void
 }
 
-export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
+async function resolveGifTypes(ids: string[]): Promise<{ id: string; type: GifType }[]> {
+  const details = await Promise.all(ids.map((id) => window.api.gifs.getDetails(id)))
+  return details
+    .map((detail, i) => (detail ? { id: ids[i], type: detail.gif.type } : null))
+    .filter((entry): entry is { id: string; type: GifType } => entry !== null)
+}
+
+export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelProps) {
+  const theme = useMantineTheme()
+  const computedColorScheme = useComputedColorScheme('light')
+  const panelStyle = {
+    width: 400,
+    ...getDashboardGlassPanelStyle(computedColorScheme),
+    borderWidth: 0,
+    borderLeftWidth: 1,
+    borderStyle: 'solid' as const
+  }
   const [gif, setGif] = useState<GifItem | null>(null)
   const [folders, setFolders] = useState<Folder[]>([])
-  const [isEditingTitle, setIsEditingTitle] = useState(false)
+  const [tagModalOpen, setTagModalOpen] = useState(false)
+  const [bulkTagModalOpen, setBulkTagModalOpen] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+
+  const loadGifDetails = useCallback(async (gifId: string) => {
+    const details = await window.api.gifs.getDetails(gifId)
+    if (!details) return
+    setGif(details.gif)
+    setFolders(details.folders)
+  }, [])
 
   useEffect(() => {
     if (selectedGifs.length === 1) {
@@ -47,28 +77,81 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
     } else {
       setGif(null)
     }
-  }, [selectedGifs])
-
-  const loadGifDetails = async (gifId: string) => {
-    const details = await window.electron.invoke('get-gif-details', gifId)
-    setGif(details.gif)
-    setFolders(details.folders)
-  }
+  }, [selectedGifs, loadGifDetails])
 
   if (selectedGifs.length === 0) {
     return (
-      <Paper withBorder style={{ width: 400, padding: '32px' }}>
+      <Box style={{ ...panelStyle, padding: '32px' }}>
         <Stack align="center" justify="center" gap="md">
           <IconInfoCircle size={48} stroke={1} />
           <Text size="sm">Select a GIF to view details</Text>
         </Stack>
-      </Paper>
+      </Box>
     )
   }
 
   if (selectedGifs.length > 1) {
+    const handleBulkAssignToFolder = async (folderId: string) => {
+      setBulkBusy(true)
+      try {
+        const entries = await resolveGifTypes(selectedGifs)
+        await Promise.all(
+          entries.map(({ id, type }) => window.api.gifs.assignToFolder(id, folderId, type))
+        )
+        onMutated?.()
+      } catch (error) {
+        notifications.show({
+          color: 'red',
+          title: 'Failed to add GIFs to folder',
+          message: String(error)
+        })
+      } finally {
+        setBulkBusy(false)
+      }
+    }
+
+    const handleBulkSaveTags = async (tagsToAdd: string[]) => {
+      const entries = await Promise.all(selectedGifs.map((id) => window.api.gifs.getDetails(id)))
+      await Promise.all(
+        entries.map((detail) => {
+          if (!detail) return Promise.resolve()
+          const mergedTags = Array.from(new Set([...detail.gif.tags, ...tagsToAdd]))
+          return detail.gif.type === 'local'
+            ? window.api.gifs.updateLocal(detail.gif.id, { tags: mergedTags })
+            : window.api.gifs.updateBookmark(detail.gif.id, { tags: mergedTags })
+        })
+      )
+      onMutated?.()
+    }
+
+    const handleBulkDelete = () => {
+      modals.openConfirmModal({
+        title: 'Delete GIFs',
+        children: <Text size="sm">Delete {selectedGifs.length} GIFs? This cannot be undone.</Text>,
+        labels: { confirm: 'Delete', cancel: 'Cancel' },
+        confirmProps: { color: 'red' },
+        onConfirm: async () => {
+          setBulkBusy(true)
+          try {
+            const entries = await resolveGifTypes(selectedGifs)
+            await Promise.all(entries.map(({ id, type }) => window.api.gifs.delete(id, type)))
+            onMutated?.()
+            onClose()
+          } catch (error) {
+            notifications.show({
+              color: 'red',
+              title: 'Failed to delete GIFs',
+              message: String(error)
+            })
+          } finally {
+            setBulkBusy(false)
+          }
+        }
+      })
+    }
+
     return (
-      <Paper withBorder style={{ width: 400 }}>
+      <Box style={panelStyle}>
         <Group p="md" justify="space-between">
           <Text size="lg" fw={500}>
             Multiple Selection
@@ -77,49 +160,128 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
             <IconX size={20} />
           </ActionIcon>
         </Group>
-        <Divider />
         <Stack p="md" gap="md" align="center">
           <IconStack2 size={48} />
           <Text size="sm">{selectedGifs.length} GIFs selected</Text>
-          <Button fullWidth variant="outline" leftSection={<IconFolder size={16} />}>
-            Add to Folder
-          </Button>
-          <Button fullWidth variant="outline" leftSection={<IconTag size={16} />}>
+          <FolderPickerMenu onSelect={handleBulkAssignToFolder}>
+            <Button
+              fullWidth
+              variant="light"
+              leftSection={<IconFolder size={16} />}
+              loading={bulkBusy}
+            >
+              Add to Folder
+            </Button>
+          </FolderPickerMenu>
+          <Button
+            fullWidth
+            variant="light"
+            leftSection={<IconTag size={16} />}
+            onClick={() => setBulkTagModalOpen(true)}
+          >
             Add Tags
           </Button>
-          <Button fullWidth variant="outline" color="red" leftSection={<IconTrash size={16} />}>
+          <Button
+            fullWidth
+            variant="light"
+            color="red"
+            leftSection={<IconTrash size={16} />}
+            loading={bulkBusy}
+            onClick={handleBulkDelete}
+          >
             Delete All
           </Button>
         </Stack>
-      </Paper>
+        <TagEditorModal
+          opened={bulkTagModalOpen}
+          initialTags={[]}
+          onClose={() => setBulkTagModalOpen(false)}
+          onSave={handleBulkSaveTags}
+        />
+      </Box>
     )
   }
 
   if (!gif) {
     return (
-      <Paper
-        withBorder
-        style={{
-          width: 400,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '32px'
-        }}
-      >
-        <Loader />
-      </Paper>
+      <Box style={{ ...panelStyle, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
+        <Group p="md" justify="space-between">
+          <Skeleton height={20} width={80} />
+          <ActionIcon size="sm" onClick={onClose} variant="subtle">
+            <IconX size={20} />
+          </ActionIcon>
+        </Group>
+        <Stack p="md" gap="xl">
+          <AspectRatio ratio={1}>
+            <Skeleton radius="lg" />
+          </AspectRatio>
+          <Skeleton height={22} width="70%" />
+          <Stack gap="xs">
+            <Skeleton height={14} width="40%" />
+            <Skeleton height={14} width="60%" />
+          </Stack>
+        </Stack>
+      </Box>
     )
   }
 
-  const thumbnailUrl =
-    gif.type === 'local' ? `file://${gif.thumbnailPath}` : gif.thumbnailUrl || gif.url
+  // The preview should play the actual animated GIF, not the static thumbnail
+  // generated for grid rendering — use the source file/URL directly.
+  const previewUrl =
+    gif.type === 'local' ? `local-file:///${gif.filePath.replace(/\\/g, '/')}` : gif.url
+
+  const handleAssignToFolder = async (folderId: string) => {
+    try {
+      await window.api.gifs.assignToFolder(gif.id, folderId, gif.type)
+      await loadGifDetails(gif.id)
+      onMutated?.()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Failed to add GIF to folder',
+        message: String(error)
+      })
+    }
+  }
+
+  const handleRemoveFolder = async (folderId: string) => {
+    try {
+      await window.api.gifs.removeFromFolder(gif.id, folderId)
+      await loadGifDetails(gif.id)
+      onMutated?.()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Failed to remove GIF from folder',
+        message: String(error)
+      })
+    }
+  }
+
+  const saveTags = async (tags: string[]) => {
+    if (gif.type === 'local') {
+      await window.api.gifs.updateLocal(gif.id, { tags })
+    } else {
+      await window.api.gifs.updateBookmark(gif.id, { tags })
+    }
+    await loadGifDetails(gif.id)
+    onMutated?.()
+  }
+
+  const handleRemoveTag = async (tag: string) => {
+    try {
+      await saveTags(gif.tags.filter((t) => t !== tag))
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Failed to remove tag',
+        message: String(error)
+      })
+    }
+  }
 
   return (
-    <Paper
-      withBorder
-      style={{ width: 400, display: 'flex', flexDirection: 'column', overflow: 'auto' }}
-    >
+    <Box style={{ ...panelStyle, display: 'flex', flexDirection: 'column', overflow: 'auto' }}>
       <Group p="md" justify="space-between">
         <Text size="lg" fw={500}>
           Details
@@ -128,27 +290,17 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
           <IconX size={20} />
         </ActionIcon>
       </Group>
-      <Divider />
 
-      <Stack p="md" gap="md">
+      <Stack p="md" gap="xl">
         {/* Preview */}
         <AspectRatio ratio={1}>
-          <Image src={thumbnailUrl} alt={gif.title || 'GIF'} />
+          <Image
+            src={previewUrl}
+            alt={gif.title || 'GIF'}
+            radius="lg"
+            style={{ boxShadow: theme.shadows.glass }}
+          />
         </AspectRatio>
-
-        {/* Title */}
-        {isEditingTitle ? (
-          <TextInput value={gif.title || ''} autoFocus onBlur={() => setIsEditingTitle(false)} />
-        ) : (
-          <Group gap="xs">
-            <Text size="lg" fw={500} style={{ flex: 1 }}>
-              {gif.title || 'Untitled'}
-            </Text>
-            <ActionIcon size="sm" variant="subtle" onClick={() => setIsEditingTitle(true)}>
-              <IconEdit size={14} />
-            </ActionIcon>
-          </Group>
-        )}
 
         {/* Folders */}
         <Box>
@@ -161,7 +313,18 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
           {folders.length > 0 ? (
             <Group gap={4}>
               {folders.map((folder) => (
-                <Badge key={folder.id} size="sm" variant="light" rightSection={<IconX size={10} />}>
+                <Badge
+                  key={folder.id}
+                  size="sm"
+                  variant="light"
+                  rightSection={
+                    <IconX
+                      size={10}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => handleRemoveFolder(folder.id)}
+                    />
+                  }
+                >
                   {folder.name}
                 </Badge>
               ))}
@@ -171,9 +334,11 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
               Not in any folder
             </Text>
           )}
-          <Button size="sm" variant="subtle" leftSection={<IconPlus size={14} />} mt="xs">
-            Add to Folder
-          </Button>
+          <FolderPickerMenu onSelect={handleAssignToFolder}>
+            <Button size="sm" variant="subtle" leftSection={<IconPlus size={14} />} mt="xs">
+              Add to Folder
+            </Button>
+          </FolderPickerMenu>
         </Box>
 
         {/* Tags */}
@@ -187,7 +352,18 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
           {gif.tags.length > 0 ? (
             <Group gap={4}>
               {gif.tags.map((tag) => (
-                <Badge key={tag} size="sm" variant="light" rightSection={<IconX size={10} />}>
+                <Badge
+                  key={tag}
+                  size="sm"
+                  variant="light"
+                  rightSection={
+                    <IconX
+                      size={10}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => handleRemoveTag(tag)}
+                    />
+                  }
+                >
                   {tag}
                 </Badge>
               ))}
@@ -197,7 +373,13 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
               No tags
             </Text>
           )}
-          <Button size="sm" variant="subtle" leftSection={<IconPlus size={14} />} mt="xs">
+          <Button
+            size="sm"
+            variant="subtle"
+            leftSection={<IconPlus size={14} />}
+            mt="xs"
+            onClick={() => setTagModalOpen(true)}
+          >
             Add Tags
           </Button>
         </Box>
@@ -215,7 +397,9 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
               <Text size="xs" c="dimmed">
                 Type
               </Text>
-              <Text size="sm">{gif.type === 'local' ? 'Local' : 'Bookmark'}</Text>
+              <Text size="sm" fw={500}>
+                {gif.type === 'local' ? 'Local' : 'Bookmark'}
+              </Text>
             </Group>
             {gif.type === 'local' && (
               <>
@@ -223,13 +407,15 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
                   <Text size="xs" c="dimmed">
                     Size
                   </Text>
-                  <Text size="sm">{formatFileSize(gif.fileSize)}</Text>
+                  <Text size="sm" fw={500}>
+                    {formatFileSize(gif.fileSize)}
+                  </Text>
                 </Group>
                 <Group justify="space-between">
                   <Text size="xs" c="dimmed">
                     Dimensions
                   </Text>
-                  <Text size="sm">
+                  <Text size="sm" fw={500}>
                     {gif.width} × {gif.height}
                   </Text>
                 </Group>
@@ -239,26 +425,30 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
               <Text size="xs" c="dimmed">
                 Used
               </Text>
-              <Text size="sm">{gif.timesUsed}×</Text>
+              <Text size="sm" fw={500}>
+                {gif.timesUsed}×
+              </Text>
             </Group>
             <Group justify="space-between">
               <Text size="xs" c="dimmed">
                 Added
               </Text>
-              <Text size="sm">{formatDate(gif.dateAdded)}</Text>
+              <Text size="sm" fw={500}>
+                {formatDate(gif.dateAdded)}
+              </Text>
             </Group>
             {gif.lastUsed && (
               <Group justify="space-between">
                 <Text size="xs" c="dimmed">
                   Last Used
                 </Text>
-                <Text size="sm">{formatDate(gif.lastUsed)}</Text>
+                <Text size="sm" fw={500}>
+                  {formatDate(gif.lastUsed)}
+                </Text>
               </Group>
             )}
           </Stack>
         </Box>
-
-        <Divider />
 
         {/* Actions */}
         <Stack gap="xs">
@@ -266,21 +456,21 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
             fullWidth
             variant="filled"
             leftSection={<IconSend size={16} />}
-            onClick={() => window.electron.invoke('send-gif', gif.id)}
+            onClick={() => window.api.gifs.send(gif.id)}
           >
             Send to Discord
           </Button>
           <Button
             fullWidth
-            variant="outline"
+            variant="light"
             leftSection={<IconStar size={16} />}
-            onClick={() => window.electron.invoke('toggle-favorite', gif.id, gif.type)}
+            onClick={() => window.api.gifs.toggleFavorite(gif.id, gif.type)}
           >
             {gif.isFavorite ? 'Remove Favorite' : 'Add Favorite'}
           </Button>
           <Button
             fullWidth
-            variant="outline"
+            variant="light"
             leftSection={<IconCopy size={16} />}
             onClick={() => {
               const url = gif.type === 'local' ? `file://${gif.filePath}` : gif.url
@@ -292,47 +482,43 @@ export function DetailsPanel({ selectedGifs, onClose }: DetailsPanelProps) {
           {gif.type === 'local' && (
             <Button
               fullWidth
-              variant="outline"
+              variant="light"
               leftSection={<IconFolderOpen size={16} />}
-              onClick={() => window.electron.invoke('open-in-explorer', gif.filePath)}
+              onClick={() => window.api.system.openInExplorer(gif.filePath)}
             >
               Show in Folder
             </Button>
           )}
           <Button
             fullWidth
-            variant="outline"
+            variant="light"
             color="red"
             leftSection={<IconTrash size={16} />}
             onClick={() => {
-              if (confirm('Delete this GIF?')) {
-                window.electron.invoke('delete-gif', gif.id, gif.type)
-              }
+              modals.openConfirmModal({
+                title: 'Delete GIF',
+                children: <Text size="sm">Delete this GIF? This cannot be undone.</Text>,
+                labels: { confirm: 'Delete', cancel: 'Cancel' },
+                confirmProps: { color: 'red' },
+                onConfirm: () => {
+                  window.api.gifs.delete(gif.id, gif.type).then(() => {
+                    onMutated?.()
+                    onClose()
+                  })
+                }
+              })
             }}
           >
             Delete
           </Button>
         </Stack>
       </Stack>
-    </Paper>
+      <TagEditorModal
+        opened={tagModalOpen}
+        initialTags={gif.tags}
+        onClose={() => setTagModalOpen(false)}
+        onSave={saveTags}
+      />
+    </Box>
   )
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function formatDate(date: Date): string {
-  const now = new Date()
-  const diffMs = now.getTime() - date.getTime()
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
-
-  if (diffDays === 0) return 'Today'
-  if (diffDays === 1) return 'Yesterday'
-  if (diffDays < 7) return `${diffDays} days ago`
-  if (diffDays < 30) return `${Math.floor(diffDays / 7)} weeks ago`
-  if (diffDays < 365) return `${Math.floor(diffDays / 30)} months ago`
-  return date.toLocaleDateString()
 }

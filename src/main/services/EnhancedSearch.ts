@@ -1,5 +1,5 @@
-
 import Fuse from 'fuse.js'
+import { TagInfo } from '../../shared/ipc-contract'
 import { GifItem, SearchOptions, SearchResult } from '../../shared/types'
 import { getDatabaseManager } from '../database/Database'
 import { GifOrganizer } from './GifOrganizer'
@@ -12,11 +12,12 @@ export class EnhancedSearch {
     this.gifOrganizer = gifOrganizer
   }
 
-
   async search(options: SearchOptions): Promise<SearchResult> {
     let gifs: GifItem[] = []
 
-    if (options.folders && options.folders.length > 0) {
+    if (options.noFolder) {
+      gifs = this.gifOrganizer.getUnorganizedGifs()
+    } else if (options.folders && options.folders.length > 0) {
       gifs = this.getGifsInFolders(options.folders)
     } else {
       gifs = this.gifOrganizer.getAllGifs()
@@ -230,19 +231,25 @@ export class EnhancedSearch {
     return filtered.slice(0, 10)
   }
 
-  private getAllTags(): string[] {
-    const tags = new Set<string>()
+  getAllTagsWithCounts(): TagInfo[] {
+    const counts = new Map<string, number>()
 
     const localTags = this.db.all<{ tags: string }>('SELECT tags FROM local_gifs')
     const bookmarkTags = this.db.all<{ tags: string }>('SELECT tags FROM bookmarked_gifs')
 
     for (const row of [...localTags, ...bookmarkTags]) {
-      const gifTags = JSON.parse(row.tags || '[]')
+      const gifTags = JSON.parse(row.tags || '[]') as string[]
       for (const tag of gifTags) {
-        tags.add(tag)
+        counts.set(tag, (counts.get(tag) ?? 0) + 1)
       }
     }
 
-    return Array.from(tags).sort()
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => a.tag.localeCompare(b.tag))
+  }
+
+  private getAllTags(): string[] {
+    return this.getAllTagsWithCounts().map((t) => t.tag)
   }
 }

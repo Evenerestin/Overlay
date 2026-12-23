@@ -1,0 +1,13 @@
+.folder-row-actions {
+  opacity: 0;
+  transform: translateY(-50%) translateX(20px);
+  transition:
+    opacity 0.3s,
+    transform 0.3s;
+}
+
+.folder-tree-row:hover .folder-row-actions,
+.folder-row-actions:focus-within {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}

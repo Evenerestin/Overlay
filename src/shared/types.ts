@@ -6,6 +6,7 @@ export interface Folder {
   id: string
   name: string
   parentId: string | null
+  color: string
   icon: string
   position: number
   createdAt: Date
@@ -19,19 +20,6 @@ export interface FolderTreeNode {
   isExpanded: boolean
   gifCount: number
   unreadCount?: number
-}
-
-export interface SmartFolderRules {
-  tags?: string[]
-  minUsage?: number
-  maxFileSize?: number
-  addedAfter?: Date
-  isFavorite?: boolean
-  source?: string[]
-}
-
-export interface SmartFolder extends Folder {
-  rules: SmartFolderRules
 }
 
 export const SYSTEM_FOLDERS = {
@@ -92,6 +80,8 @@ export interface SearchOptions {
   minUsage?: number
   isFavorite?: boolean
   addedAfter?: Date
+  /** Only gifs with no folder assignment at all (the "Unsorted" system view). */
+  noFolder?: boolean
   sortBy?: 'relevance' | 'recent' | 'usage' | 'name' | 'size'
   sortOrder?: 'asc' | 'desc'
 }
@@ -119,15 +109,6 @@ export interface UpdateFolderOptions {
   color?: string
   icon?: string
   position?: number
-}
-
-export interface FolderStats {
-  totalGifs: number
-  totalSize: number
-  mostUsedGif: GifItem | null
-  recentlyAdded: GifItem[]
-  popularTags: { tag: string; count: number }[]
-  averageUseCount: number
 }
 
 export interface FolderTemplate {
@@ -195,6 +176,13 @@ export interface SendResult {
   error?: string
 }
 
+export interface AppSettings {
+  theme: 'light' | 'dark' | 'auto'
+  hotkey: string
+  downloadDir: string | null
+  autoPasteEnabled: boolean
+}
+
 export interface AppState {
   currentFolder: string | null
   selectedGifs: string[]
@@ -213,6 +201,15 @@ export interface AnalyticsEvent {
   searchQuery?: string
   method?: SendMethod
   timestamp: Date
+}
+
+export interface DatabaseStats {
+  path: string
+  size: number
+  tables: { name: string }[]
+  folderCount: number
+  localGifCount: number
+  bookmarkCount: number
 }
 
 export interface FolderExport {

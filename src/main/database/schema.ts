@@ -61,14 +61,6 @@ CREATE TABLE IF NOT EXISTS gif_folder_assignments (
   FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
 );
 
--- Smart folders (auto-populated based on rules)
-CREATE TABLE IF NOT EXISTS smart_folders (
-  id TEXT PRIMARY KEY,
-  folder_id TEXT NOT NULL UNIQUE,
-  rules TEXT NOT NULL,
-  FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
-);
-
 -- Application settings
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -104,18 +96,16 @@ CREATE INDEX IF NOT EXISTS idx_analytics_timestamp ON analytics(timestamp DESC);
 `
 
 export const INSERT_DEFAULT_DATA_SQL = `
--- Insert default smart folders
+-- Insert default system views. These are NOT smart folders — they're pure
+-- computed filters (see EnhancedSearch.search()'s isFavorite/addedAfter/
+-- noFolder options), so gifs are never actually assigned into them via
+-- gif_folder_assignments. The folders rows below exist only so they have a
+-- stable id/name/icon to render in the sidebar and can't be deleted.
 INSERT OR IGNORE INTO folders (id, name, parent_id, color, icon, position) VALUES
   ('all', 'All GIFs', NULL, '#6B7280', 'grid', 0),
   ('favorites', 'Favorites', NULL, '#F59E0B', 'star', 1),
   ('recent', 'Recent', NULL, '#3B82F6', 'clock', 2),
   ('unorganized', 'Unsorted', NULL, '#8B5CF6', 'inbox', 3);
-
--- Mark system folders as smart folders
-INSERT OR IGNORE INTO smart_folders (id, folder_id, rules) VALUES
-  ('smart_favorites', 'favorites', '{"isFavorite": true}'),
-  ('smart_recent', 'recent', '{"addedAfter": "7_days"}'),
-  ('smart_unorganized', 'unorganized', '{"hasNoFolder": true}');
 
 -- Insert default settings
 INSERT OR IGNORE INTO settings (key, value) VALUES
@@ -125,4 +115,13 @@ INSERT OR IGNORE INTO settings (key, value) VALUES
   ('sort_by', 'recent'),
   ('sort_order', 'desc'),
   ('theme', 'dark');
+`
+
+// One-time cleanup for databases created before (a) system views (favorites/
+// recent/unorganized) stopped being materialized as smart folders, and (b)
+// custom smart folders were removed entirely. Safe to run on every startup —
+// a no-op once applied.
+export const CLEANUP_LEGACY_DATA_SQL = `
+DROP TABLE IF EXISTS smart_folders;
+DELETE FROM gif_folder_assignments WHERE folder_id IN ('favorites', 'recent', 'unorganized');
 `

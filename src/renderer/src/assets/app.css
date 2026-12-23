@@ -4,8 +4,27 @@
   box-sizing: border-box;
 }
 
+:root {
+  --gif-card-bg: #f8f9fc;
+  --gif-card-selected-ring: var(--mantine-color-accent-5);
+  --gif-card-selected-glow: rgba(51, 82, 193, 0.25);
+  --gif-row-hover-bg: rgba(23, 32, 64, 0.05);
+}
+
+[data-mantine-color-scheme="dark"] {
+  --gif-card-bg: #1c1e2b;
+  --gif-card-selected-ring: var(--mantine-color-accent-4);
+  --gif-card-selected-glow: rgba(94, 120, 212, 0.3);
+  --gif-row-hover-bg: rgba(255, 255, 255, 0.06);
+}
+
 body {
   overflow: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--mantine-color-accent-5);
+  outline-offset: 2px;
 }
 
 img {

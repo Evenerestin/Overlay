@@ -1,3 +1,4 @@
-provider: generic
-url: https://example.com/auto-updates
+provider: github
+owner: Evenerestin
+repo: Overlay
 updaterCacheDirName: overlay-updater

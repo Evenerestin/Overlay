@@ -1,0 +1,11 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  "include": ["e2e/**/*", "playwright.config.ts", "src/preload/index.d.ts"],
+  "compilerOptions": {
+    "composite": false,
+    "types": ["node"],
+    "lib": ["ES2020", "DOM"],
+    "target": "ES2020",
+    "module": "ESNext"
+  }
+}

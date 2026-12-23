@@ -1,14 +1,9 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
-
-interface GifManagerAPI {
-  invoke: (channel: string, ...args: any[]) => Promise<any>
-  send: (channel: string, ...args: any[]) => void
-  on: (channel: string, callback: (...args: any[]) => void) => void
-}
+import type { OverlayApi } from './index'
 
 declare global {
   interface Window {
-    electron: ElectronAPI & GifManagerAPI
-    api: unknown
+    electron: ElectronAPI
+    api: OverlayApi
   }
 }

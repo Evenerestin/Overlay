@@ -5,10 +5,14 @@ directories:
 files:
   - '!**/.vscode/*'
   - '!src/*'
+  - '!e2e/*'
+  - '!test-results/*'
+  - '!playwright-report/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{vitest.config.ts,playwright.config.ts}'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.e2e.json}'
 asarUnpack:
   - resources/**
 win:
@@ -25,7 +29,10 @@ mac:
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
     - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
     - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
-  notarize: false
+  # electron-builder skips notarization automatically when APPLE_ID /
+  # APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID aren't set, so this is safe to
+  # leave enabled even for local/unsigned builds.
+  notarize: true
 dmg:
   artifactName: ${name}-${version}.${ext}
 linux:
@@ -37,7 +44,7 @@ linux:
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
-npmRebuild: false
 publish:
-  provider: generic
-  url: https://example.com/auto-updates
+  provider: github
+  owner: Evenerestin
+  repo: Overlay

@@ -1,18 +1,26 @@
+import { DatabaseSync, backup as sqliteBackup } from 'node:sqlite'
 import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
-import initSqlJs, { Database as SqlJsDatabase } from 'sql.js'
-import { CREATE_INDEXES_SQL, CREATE_TABLES_SQL, INSERT_DEFAULT_DATA_SQL } from './schema'
+import { DatabaseStats } from '../../shared/types'
+import log from '../logger'
+import {
+  CLEANUP_LEGACY_DATA_SQL,
+  CREATE_INDEXES_SQL,
+  CREATE_TABLES_SQL,
+  INSERT_DEFAULT_DATA_SQL
+} from './schema'
 
 interface RunResult {
   changes: number
   lastInsertRowid: number
 }
 
+export type SqlBindValue = string | number | bigint | null
+
 export class DatabaseManager {
-  private db: SqlJsDatabase | null = null
+  private db: DatabaseSync | null = null
   private dbPath: string
-  private SQL: any = null
 
   constructor() {
     const userDataPath = app.getPath('userData')
@@ -27,174 +35,82 @@ export class DatabaseManager {
 
   async initialize(): Promise<void> {
     if (this.db) {
-      console.warn('Database already initialized')
+      log.warn('Database already initialized')
       return
     }
 
     try {
-      this.SQL = await initSqlJs()
+      this.db = new DatabaseSync(this.dbPath)
+      this.db.exec('PRAGMA journal_mode = WAL')
+      this.db.exec('PRAGMA foreign_keys = ON')
 
-      if (fs.existsSync(this.dbPath)) {
-        const fileBuffer = fs.readFileSync(this.dbPath)
-        this.db = new this.SQL.Database(fileBuffer)
-        console.log('Loaded existing database from:', this.dbPath)
-      } else {
-        this.db = new this.SQL.Database()
-        console.log('Created new database')
-      }
+      this.db.exec(CREATE_TABLES_SQL)
+      this.db.exec(CREATE_INDEXES_SQL)
+      this.db.exec(INSERT_DEFAULT_DATA_SQL)
+      this.db.exec(CLEANUP_LEGACY_DATA_SQL)
 
-      this.db!.run('PRAGMA foreign_keys = ON')
-      this.db!.run(CREATE_TABLES_SQL)
-
-      const indexStatements = CREATE_INDEXES_SQL.split(';').filter((s) => s.trim())
-      for (const stmt of indexStatements) {
-        if (stmt.trim()) {
-          this.db!.run(stmt)
-        }
-      }
-
-      const insertStatements = INSERT_DEFAULT_DATA_SQL.split(';').filter((s) => s.trim())
-      for (const stmt of insertStatements) {
-        if (stmt.trim()) {
-          try {
-            this.db!.run(stmt)
-          } catch {}
-        }
-      }
-
-      this.save()
-
-      console.log('Database initialized successfully at:', this.dbPath)
+      log.info('Database initialized successfully at:', this.dbPath)
     } catch (error) {
-      console.error('Failed to initialize database:', error)
+      log.error('Failed to initialize database:', error)
       throw error
     }
   }
 
-  getDatabase(): SqlJsDatabase {
+  getDatabase(): DatabaseSync {
     if (!this.db) {
       throw new Error('Database not initialized. Call initialize() first.')
     }
     return this.db
   }
 
-  save(): void {
-    if (!this.db) return
-
-    const data = this.db.export()
-    const buffer = Buffer.from(data)
-    fs.writeFileSync(this.dbPath, buffer)
-  }
-
   close(): void {
     if (this.db) {
-      this.save()
       this.db.close()
       this.db = null
-      console.log('Database connection closed')
+      log.info('Database connection closed')
     }
   }
 
-  run(sql: string, params?: any[]): RunResult {
-    const db = this.getDatabase()
-    db.run(sql, params)
-    this.save()
-
-    const lastIdResult = db.exec('SELECT last_insert_rowid()')
-    const lastId = (lastIdResult[0]?.values[0]?.[0] as number) || 0
-    const changes = db.getRowsModified()
-
-    return { changes, lastInsertRowid: lastId }
+  run(sql: string, params: SqlBindValue[] = []): RunResult {
+    const info = this.getDatabase()
+      .prepare(sql)
+      .run(...params)
+    return { changes: Number(info.changes), lastInsertRowid: Number(info.lastInsertRowid) }
   }
 
-  get<T = any>(sql: string, params?: any[]): T | undefined {
-    const db = this.getDatabase()
-    const stmt = db.prepare(sql)
-
-    if (params) {
-      stmt.bind(params)
-    }
-
-    if (stmt.step()) {
-      const columns = stmt.getColumnNames()
-      const values = stmt.get()
-      const row: any = {}
-      columns.forEach((col, i) => {
-        row[col] = values[i]
-      })
-      stmt.free()
-      return row as T
-    }
-
-    stmt.free()
-    return undefined
+  get<T = unknown>(sql: string, params: SqlBindValue[] = []): T | undefined {
+    return this.getDatabase()
+      .prepare(sql)
+      .get(...params) as T | undefined
   }
 
-  all<T = any>(sql: string, params?: any[]): T[] {
-    const db = this.getDatabase()
-    const stmt = db.prepare(sql)
-
-    if (params) {
-      stmt.bind(params)
-    }
-
-    const results: T[] = []
-    const columns = stmt.getColumnNames()
-
-    while (stmt.step()) {
-      const values = stmt.get()
-      const row: any = {}
-      columns.forEach((col, i) => {
-        row[col] = values[i]
-      })
-      results.push(row as T)
-    }
-
-    stmt.free()
-    return results
+  all<T = unknown>(sql: string, params: SqlBindValue[] = []): T[] {
+    return this.getDatabase()
+      .prepare(sql)
+      .all(...params) as T[]
   }
 
   transaction<T>(fn: () => T): T {
     const db = this.getDatabase()
-    let inTransaction = false
+    db.exec('BEGIN')
     try {
-      db.run('BEGIN IMMEDIATE TRANSACTION')
-      inTransaction = true
       const result = fn()
-      try {
-        db.run('COMMIT')
-      } catch (commitError) {
-        if (!/no transaction is active/i.test(String(commitError))) {
-          throw commitError
-        }
-      }
-      inTransaction = false
-      this.save()
+      db.exec('COMMIT')
       return result
     } catch (error) {
-      if (inTransaction) {
-        try {
-          db.run('ROLLBACK')
-        } catch (rollbackError) {
-          if (!/no transaction is active/i.test(String(rollbackError))) {
-            console.error('Failed to rollback transaction:', rollbackError)
-          }
-        }
+      if (db.isTransaction) {
+        db.exec('ROLLBACK')
       }
       throw error
     }
   }
 
   async backup(destinationPath: string): Promise<void> {
-    if (!this.db) throw new Error('Database not initialized')
-
-    const data = this.db.export()
-    const buffer = Buffer.from(data)
-    fs.writeFileSync(destinationPath, buffer)
-    console.log('Database backed up to:', destinationPath)
+    await sqliteBackup(this.getDatabase(), destinationPath)
+    log.info('Database backed up to:', destinationPath)
   }
 
-  getStats() {
+  getStats(): DatabaseStats {
     return {
       path: this.dbPath,
       size: fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0,
