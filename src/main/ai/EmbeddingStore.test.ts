@@ -62,6 +62,14 @@ describe.skipIf(!sqliteAvailable)('EmbeddingStore', () => {
     expect(store.getVector(a, 'm1')).toBeNull()
   })
 
+  it('pruneOrphans deletes rows not in validKeys and returns count', () => {
+    store.upsert(a, 'm1', new Float32Array([1]))
+    store.markFailed(b, 'm1', 'bad')
+    expect(store.pruneOrphans([a])).toBe(1)
+    expect(store.getVector(a, 'm1')).not.toBeNull()
+    expect(store.getMissingKeys('m1', [b])).toEqual([b])
+  })
+
   it('getAllVectors filters by model', () => {
     store.upsert(a, 'm1', new Float32Array([1]))
     store.upsert(b, 'old', new Float32Array([2]))

@@ -21,6 +21,11 @@ class FakeStore {
     this.vectors.delete(this.k(key))
     this.failed.delete(this.k(key))
   }
+  pruned: GifKey[][] = []
+  pruneOrphans(valid: GifKey[]) {
+    this.pruned.push(valid)
+    return 0
+  }
   getMissingKeys(_model: string, all: GifKey[]) {
     return all.filter((key) => !this.vectors.has(this.k(key)) && !this.failed.has(this.k(key)))
   }
@@ -40,7 +45,11 @@ function setup(
     embedText: vi.fn(),
     dispose: vi.fn()
   } as unknown as Embedder
-  const organizer = { getAllGifs: () => gifs } as unknown as GifOrganizer
+  const organizer = {
+    getAllGifs: () => gifs,
+    getLocalGif: (id: string) => gifs.find((g) => g.type === 'local' && g.id === id) ?? null,
+    getBookmark: (id: string) => gifs.find((g) => g.type === 'bookmark' && g.id === id) ?? null
+  } as unknown as GifOrganizer
   const loadImage = vi.fn(opts.loadImage ?? (async () => Buffer.from('x')))
   const extractFrames = vi.fn(async () => [Buffer.from('1'), Buffer.from('2'), Buffer.from('3')])
   const indexer = new EmbeddingIndexer({
@@ -105,6 +114,35 @@ describe('EmbeddingIndexer', () => {
     await indexer.idle()
     const last = events[events.length - 1]
     expect(last).toEqual({ done: 2, total: 2, running: false })
+  })
+
+  it('backfill prunes orphaned embeddings against current gifs', () => {
+    const { store, indexer } = setup([gif('a')])
+    indexer.backfill()
+    expect(store.pruned).toEqual([[{ id: 'a', type: 'local' }]])
+  })
+
+  it('remove while in flight does not leave a vector', async () => {
+    const { store, embedder, indexer } = setup([gif('a')])
+    let release: (v: Float32Array) => void = () => undefined
+    ;(embedder.embedImage as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise<Float32Array>((res) => (release = res))
+    )
+    const events: IndexProgress[] = []
+    indexer.onProgress((p) => events.push(p))
+    indexer.enqueue({ id: 'a', type: 'local' })
+    await vi.waitFor(() => expect(embedder.embedImage).toHaveBeenCalled())
+    indexer.remove({ id: 'a', type: 'local' })
+    release(new Float32Array([1, 0, 0]))
+    await vi.waitFor(() => expect(embedder.embedImage).toHaveBeenCalledTimes(1))
+    release(new Float32Array([1, 0, 0]))
+    await vi.waitFor(() => expect(embedder.embedImage).toHaveBeenCalledTimes(2))
+    release(new Float32Array([1, 0, 0]))
+    await vi.waitFor(() => expect(embedder.embedImage).toHaveBeenCalledTimes(3))
+    release(new Float32Array([1, 0, 0]))
+    await indexer.idle()
+    expect(store.vectors.has('local:a')).toBe(false)
+    expect(events[events.length - 1]).toEqual({ done: 1, total: 1, running: false })
   })
 
   it('does nothing when disabled', async () => {

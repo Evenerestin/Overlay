@@ -58,6 +58,21 @@ export class EmbeddingStore {
     }))
   }
 
+  /** Deletes rows whose gif is no longer in `validKeys`; returns how many were removed. */
+  pruneOrphans(validKeys: GifKey[]): number {
+    const valid = new Set(validKeys.map((k) => `${k.type}:${k.id}`))
+    const rows = this.db.all<{ gif_id: string; gif_type: GifKey['type'] }>(
+      'SELECT DISTINCT gif_id, gif_type FROM gif_embeddings'
+    )
+    let removed = 0
+    for (const r of rows) {
+      if (valid.has(`${r.gif_type}:${r.gif_id}`)) continue
+      this.deleteEmbedding({ id: r.gif_id, type: r.gif_type })
+      removed++
+    }
+    return removed
+  }
+
   getMissingKeys(model: string, all: GifKey[]): GifKey[] {
     const rows = this.db.all<{ gif_id: string; gif_type: string }>(
       'SELECT gif_id, gif_type FROM gif_embeddings WHERE model = ?',

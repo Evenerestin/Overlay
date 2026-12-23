@@ -25,6 +25,8 @@ const keyOf = (k: GifKey) => `${k.type}:${k.id}`
 export class EmbeddingIndexer {
   private queue: GifKey[] = []
   private queued = new Set<string>()
+  /** Keys removed while their embedding was in flight; their result must be discarded. */
+  private cancelled = new Set<string>()
   private done = 0
   private total = 0
   private running = false
@@ -56,10 +58,18 @@ export class EmbeddingIndexer {
 
   remove(key: GifKey): void {
     const k = keyOf(key)
-    if (this.queued.delete(k)) {
+    if (this.queued.has(k)) {
+      const before = this.queue.length
       this.queue = this.queue.filter((q) => keyOf(q) !== k)
-      this.total--
-      this.emit()
+      if (this.queue.length < before) {
+        // Still waiting: drop it from the batch entirely.
+        this.queued.delete(k)
+        this.total--
+        this.emit()
+      } else {
+        // In flight: let it finish but discard the result.
+        this.cancelled.add(k)
+      }
     }
     this.deps.store.deleteEmbedding(key)
   }
@@ -67,6 +77,8 @@ export class EmbeddingIndexer {
   backfill(): void {
     if (!this.enabled()) return
     const all = this.deps.organizer.getAllGifs().map((g) => ({ id: g.id, type: g.type }))
+    // Rows can be orphaned by bulk deletes that bypass the change listener.
+    this.deps.store.pruneOrphans(all)
     for (const key of this.deps.store.getMissingKeys(this.deps.embedder.modelId, all)) {
       this.enqueue(key)
     }
@@ -99,6 +111,7 @@ export class EmbeddingIndexer {
       try {
         await this.indexOne(key)
       } catch (err) {
+        if (this.cancelled.has(keyOf(key))) continue
         log.warn(`Embedding failed for ${keyOf(key)}:`, err)
         try {
           this.deps.store.markFailed(
@@ -111,11 +124,13 @@ export class EmbeddingIndexer {
         }
       }
       this.queued.delete(keyOf(key))
+      this.cancelled.delete(keyOf(key))
       this.done++
-      if (this.queue.length === 0) this.running = false
       this.emit()
     }
     this.running = false
+    this.emit() // final event: running=false, done === total
+    if (this.running) return // a listener enqueued more work; the new drain owns the counters
     // Counters restart for the next batch.
     this.done = 0
     this.total = 0
@@ -125,12 +140,16 @@ export class EmbeddingIndexer {
   }
 
   private async indexOne(key: GifKey): Promise<void> {
-    const gif = this.deps.organizer.getAllGifs().find((g) => g.id === key.id && g.type === key.type)
+    const gif =
+      key.type === 'local'
+        ? this.deps.organizer.getLocalGif(key.id)
+        : this.deps.organizer.getBookmark(key.id)
     if (!gif) return // deleted while queued
     const buf = await this.loadImage(gif)
     const frames = await this.extractFrames(buf, FRAME_COUNT)
     const vectors: Float32Array[] = []
     for (const f of frames) vectors.push(await this.deps.embedder.embedImage(f))
+    if (this.cancelled.has(keyOf(key))) return // removed while in flight
     this.deps.store.upsert(key, this.deps.embedder.modelId, centroid(vectors))
   }
 }
