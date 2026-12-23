@@ -21,7 +21,8 @@ import {
   getSettingsManager,
   initializeServices,
   registerIpcHandlers,
-  setMainWindowGetter
+  setMainWindowGetter,
+  shutdownServices
 } from './ipcHandlers'
 import log from './logger'
 import {
@@ -409,6 +410,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  shutdownServices() // stop AI work before the DB it writes to is closed
   closeDatabase()
   globalShortcut.unregisterAll()
   stopPowerShellHost()

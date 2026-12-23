@@ -87,4 +87,25 @@ describe.skipIf(!sqliteAvailable)('DatabaseManager', () => {
     await db.backup(destPath)
     expect(fs.existsSync(destPath)).toBe(true)
   })
+
+  it('running initialize twice is a no-op for column migrations', async () => {
+    closeDatabase()
+    await initializeDatabase()
+    const cols = getDatabaseManager()
+      .all<{ name: string }>('PRAGMA table_info(local_gifs)')
+      .filter((c) => c.name === 'ai_description')
+    expect(cols).toHaveLength(1)
+  })
+
+  it('adds a missing migrated column to an old database', async () => {
+    getDatabaseManager()
+      .getDatabase()
+      .exec('ALTER TABLE bookmarked_gifs DROP COLUMN ai_description')
+    const before = getDatabaseManager().all<{ name: string }>('PRAGMA table_info(bookmarked_gifs)')
+    expect(before.some((c) => c.name === 'ai_description')).toBe(false)
+    closeDatabase()
+    await initializeDatabase()
+    const after = getDatabaseManager().all<{ name: string }>('PRAGMA table_info(bookmarked_gifs)')
+    expect(after.some((c) => c.name === 'ai_description')).toBe(true)
+  })
 })

@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalGif } from '../../shared/types'
 import { hasNodeSqlite } from '../../test/nodeSqlite'
 import type * as DatabaseModule from '../database/Database'
@@ -189,6 +189,39 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
   it('falls back to fuzzy only when embedText never resolves (timeout)', async () => {
     const result = await makeSearch({ embedHangs: true }).search({ query: 'Cat' })
     expect(result.items.map((g) => g.id)).toEqual(['cat'])
+  })
+
+  it('coalesces text embeddings: one in flight, identical query reused, latest query wins', async () => {
+    const fakeOrganizer = { getAllGifs: () => fixtures } as unknown as GifOrganizerClass
+    const resolvers: (() => void)[] = []
+    const calls: string[] = []
+    const embedder = {
+      modelId: 'test',
+      dim: 2,
+      embedImage: async () => vec(0, 0),
+      embedText: (text: string) => {
+        calls.push(text)
+        return new Promise<Float32Array>((res) => {
+          resolvers.push(() => res(text === 'happy' ? vec(1, 0) : vec(0, 1)))
+        })
+      },
+      dispose: () => undefined
+    }
+    const search = new EnhancedSearch(fakeOrganizer, {
+      store: { getAllVectors: () => [] } as never,
+      embedder,
+      enabled: () => true,
+      textEmbedTimeoutMs: 5
+    })
+    // Each search times out (5 ms) while the worker call stays pending.
+    await search.search({ query: 'h' })
+    await search.search({ query: 'h' })
+    await search.search({ query: 'ha' })
+    await search.search({ query: 'happy' })
+    expect(calls).toEqual(['h'])
+    resolvers[0]()
+    await vi.waitFor(() => expect(calls).toEqual(['h', 'happy']))
+    resolvers[1]()
   })
 
   it('respects folder filter for semantic matches', async () => {

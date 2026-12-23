@@ -38,6 +38,9 @@ export class EnhancedSearch {
   private gifOrganizer: GifOrganizer
   private semantic?: SemanticDeps
   private lastFallbackLog = 0
+  private embedInFlight: { query: string; promise: Promise<Float32Array> } | null = null
+  private embedFollowUp: Promise<{ query: string; vec: Float32Array }> | null = null
+  private latestEmbedQuery = ''
 
   constructor(gifOrganizer: GifOrganizer, semantic?: SemanticDeps) {
     this.gifOrganizer = gifOrganizer
@@ -181,9 +184,49 @@ export class EnhancedSearch {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`Text embedding timed out after ${ms} ms`)), ms)
     })
-    const embed = sem.embedder.embedText(query)
+    const embed = this.coalescedEmbed(sem, query)
     embed.catch(() => undefined) // a late rejection after the timeout must not go unhandled
     return Promise.race([embed, timeout]).finally(() => clearTimeout(timer))
+  }
+
+  /**
+   * At most one embedText runs on the worker at a time (a timed-out call keeps
+   * running there). An identical query reuses the in-flight promise; a different
+   * one waits for it to settle, then a single follow-up call embeds the latest
+   * query. Callers whose query was superseded meanwhile get a rejection.
+   */
+  private coalescedEmbed(sem: SemanticDeps, query: string): Promise<Float32Array> {
+    this.latestEmbedQuery = query
+    const current = this.embedInFlight
+    if (!current) return this.startEmbed(sem, query)
+    if (current.query === query) return current.promise
+    if (!this.embedFollowUp) {
+      this.embedFollowUp = current.promise
+        .then(
+          () => undefined,
+          () => undefined
+        )
+        .then(() => {
+          this.embedFollowUp = null
+          const q = this.latestEmbedQuery
+          return this.startEmbed(sem, q).then((vec) => ({ query: q, vec }))
+        })
+    }
+    return this.embedFollowUp.then((r) => {
+      if (r.query !== query) throw new Error('Text embedding superseded by a newer query')
+      return r.vec
+    })
+  }
+
+  private startEmbed(sem: SemanticDeps, query: string): Promise<Float32Array> {
+    const promise = sem.embedder.embedText(query)
+    const entry = { query, promise }
+    this.embedInFlight = entry
+    const clear = () => {
+      if (this.embedInFlight === entry) this.embedInFlight = null
+    }
+    promise.then(clear, clear)
+    return promise
   }
 
   /** Map of "type:id" -> fuzzy similarity (1 - fuse score) for fuzzy matches only. */

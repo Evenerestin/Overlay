@@ -6,7 +6,7 @@ import { AutoTagger } from './ai/AutoTagger'
 import { AutoTagQueue } from './ai/AutoTagQueue'
 import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
 import { MODEL_ID } from './ai/constants'
-import { getEmbedder } from './ai/Embedder'
+import { disposeEmbedder, getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
 import { EmbeddingStore } from './ai/EmbeddingStore'
 import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
@@ -55,6 +55,16 @@ const autoTagQueue = new AutoTagQueue({
   },
   onError: (key, error) => log.warn('Auto-tagging failed for', key, error)
 })
+
+/**
+ * Stops AI background work before the database closes on quit. Safe when the
+ * services were never initialized; disposes the embedder only if it exists.
+ */
+export function shutdownServices(): void {
+  embeddingIndexer?.stop()
+  autoTagQueue.cancelAll()
+  disposeEmbedder()
+}
 
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
@@ -390,7 +400,7 @@ export function registerIpcHandlers() {
 
   handle('ai:reindex', async () => {
     if (!settingsManager.getAll().semanticSearchEnabled) {
-      throw new Error('Semantic search is disabled')
+      throw new Error('Wyszukiwanie semantyczne jest wyłączone.')
     }
     embeddingIndexer.backfill()
   })

@@ -140,3 +140,9 @@ export function getEmbedder(): Embedder {
   if (!instance) instance = new WorkerEmbedder(join(app.getPath('userData'), 'models'))
   return instance
 }
+
+/** Disposes the singleton if it was ever created; never spawns a worker. */
+export function disposeEmbedder(): void {
+  instance?.dispose()
+  instance = null
+}

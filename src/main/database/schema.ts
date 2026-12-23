@@ -139,10 +139,17 @@ DROP TABLE IF EXISTS smart_folders;
 DELETE FROM gif_folder_assignments WHERE folder_id IN ('favorites', 'recent', 'unorganized');
 `
 
-// Additive column migrations. Each runs on every startup; SQLite has no
-// "ADD COLUMN IF NOT EXISTS", so a "duplicate column" error means it is
-// already applied and is ignored by the caller.
-export const COLUMN_MIGRATIONS_SQL: string[] = [
-  'ALTER TABLE local_gifs ADD COLUMN ai_description TEXT',
-  'ALTER TABLE bookmarked_gifs ADD COLUMN ai_description TEXT'
+// Additive column migrations, applied at startup only when the column is
+// missing (checked via PRAGMA table_info), since SQLite has no
+// "ADD COLUMN IF NOT EXISTS".
+export interface ColumnMigration {
+  table: string
+  column: string
+  /** Column definition after the name, e.g. "TEXT". */
+  ddl: string
+}
+
+export const COLUMN_MIGRATIONS: ColumnMigration[] = [
+  { table: 'local_gifs', column: 'ai_description', ddl: 'TEXT' },
+  { table: 'bookmarked_gifs', column: 'ai_description', ddl: 'TEXT' }
 ]

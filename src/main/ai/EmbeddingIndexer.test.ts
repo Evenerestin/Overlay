@@ -179,6 +179,29 @@ describe('EmbeddingIndexer', () => {
     expect(indexer.getProgress()).toEqual({ done: 0, total: 0, running: false })
   })
 
+  it('after stop(), an in-flight embedding that resolves does not upsert', async () => {
+    const { store, embedder, indexer } = setup([gif('a')])
+    const upsert = vi.spyOn(store, 'upsert')
+    const pending: (() => void)[] = []
+    ;(embedder.embedImage as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise<Float32Array>((res) => {
+          pending.push(() => res(new Float32Array([1, 0, 0])))
+        })
+    )
+    indexer.enqueue({ id: 'a', type: 'local' })
+    await vi.waitFor(() => expect(pending.length).toBe(1))
+    indexer.stop()
+    // Resolve this and every subsequent frame embedding.
+    ;(embedder.embedImage as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => new Float32Array([1, 0, 0])
+    )
+    pending[0]()
+    await indexer.idle()
+    expect(upsert).not.toHaveBeenCalled()
+    expect(store.vectors.size).toBe(0)
+  })
+
   it('re-checks enabled() between items', async () => {
     let on = true
     const { store, indexer, loadImage } = setup([gif('a'), gif('b')], { enabled: () => on })

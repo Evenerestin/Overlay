@@ -6,7 +6,7 @@ import { DatabaseStats } from '../../shared/types'
 import log from '../logger'
 import {
   CLEANUP_LEGACY_DATA_SQL,
-  COLUMN_MIGRATIONS_SQL,
+  COLUMN_MIGRATIONS,
   CREATE_INDEXES_SQL,
   CREATE_TABLES_SQL,
   INSERT_DEFAULT_DATA_SQL
@@ -49,11 +49,10 @@ export class DatabaseManager {
       this.db.exec(CREATE_INDEXES_SQL)
       this.db.exec(INSERT_DEFAULT_DATA_SQL)
       this.db.exec(CLEANUP_LEGACY_DATA_SQL)
-      for (const sql of COLUMN_MIGRATIONS_SQL) {
-        try {
-          this.db.exec(sql)
-        } catch (error) {
-          if (!String(error).includes('duplicate column')) throw error
+      for (const { table, column, ddl } of COLUMN_MIGRATIONS) {
+        const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+        if (!cols.some((c) => c.name === column)) {
+          this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
         }
       }
 
