@@ -31,15 +31,25 @@ export async function initializeServices() {
 
   folderManager = new FolderManager()
   gifOrganizer = new GifOrganizer()
-  enhancedSearch = new EnhancedSearch(gifOrganizer)
   settingsManager = new SettingsManager()
+  const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
+  const embeddingStore = new EmbeddingStore()
+  enhancedSearch = new EnhancedSearch(gifOrganizer, {
+    store: embeddingStore,
+    embedder: getEmbedder(),
+    enabled: semanticEnabled
+  })
 
-  // The semantic-search setting (Task 4) will replace `enabled` and trigger backfill().
   embeddingIndexer = new EmbeddingIndexer({
     embedder: getEmbedder(),
-    store: new EmbeddingStore(),
+    store: embeddingStore,
     organizer: gifOrganizer,
-    enabled: () => false
+    enabled: semanticEnabled
+  })
+  embeddingIndexer.onProgress((p) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('ai:index-progress', p)
+    }
   })
   gifOrganizer.setChangeListener((e) => {
     if (e.kind === 'added') embeddingIndexer.enqueue(e.key)
@@ -47,6 +57,8 @@ export async function initializeServices() {
   })
 
   await gifOrganizer.backfillMissingDimensions()
+
+  if (semanticEnabled()) embeddingIndexer.backfill()
 
   log.info('Services initialized')
 }
@@ -306,11 +318,26 @@ export function registerIpcHandlers() {
       }
     }
 
+    const wasSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
+    if (!wasSemanticEnabled && settingsManager.getAll().semanticSearchEnabled) {
+      embeddingIndexer.backfill()
+    }
 
     return settingsManager.getAll()
+  })
+
+  handle('ai:index-status', async () => {
+    return embeddingIndexer.getProgress()
+  })
+
+  handle('ai:reindex', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) {
+      throw new Error('Semantic search is disabled')
+    }
+    embeddingIndexer.backfill()
   })
 
   handle('choose-directory', async () => {

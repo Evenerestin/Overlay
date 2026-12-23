@@ -5,7 +5,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   hotkey: 'CommandOrControl+Shift+Space',
   downloadDir: null,
-  autoPasteEnabled: false
+  autoPasteEnabled: false,
+  semanticSearchEnabled: false,
+  aiTaggingEnabled: false
 }
 
 export class SettingsManager {
@@ -23,7 +25,9 @@ export class SettingsManager {
       theme: this.store.get('theme'),
       hotkey: this.store.get('hotkey'),
       downloadDir: this.store.get('downloadDir'),
-      autoPasteEnabled: this.store.get('autoPasteEnabled')
+      autoPasteEnabled: this.store.get('autoPasteEnabled'),
+      semanticSearchEnabled: this.store.get('semanticSearchEnabled'),
+      aiTaggingEnabled: this.store.get('aiTaggingEnabled')
     }
   }
 

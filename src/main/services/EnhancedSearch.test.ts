@@ -111,6 +111,82 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (pure filtering/sorting logic)
   })
 })
 
+describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () => {
+  let EnhancedSearch: typeof EnhancedSearchClass
+
+  beforeAll(async () => {
+    ;({ EnhancedSearch } = await import('./EnhancedSearch'))
+  })
+
+  // 2-D unit vectors: query "happy" maps to [1, 0]; dot product == cosine.
+  const vec = (x: number, y: number) => new Float32Array([x, y])
+  const fixtures = [
+    makeLocalGif({ id: 'joy', title: 'Party Time', tags: [], folderId: 'f1' }),
+    makeLocalGif({ id: 'joy2', title: 'Smiling Kid', tags: [], folderId: 'f2' }),
+    makeLocalGif({ id: 'cat', title: 'Cat Dancing', tags: ['cat'] }),
+    makeLocalGif({ id: 'meh', title: 'Rainy Window', tags: [] })
+  ]
+  const vectors: Record<string, Float32Array> = {
+    joy: vec(0.6, 0.8), // sem 0.6 -> above threshold
+    joy2: vec(0.6, 0.8),
+    meh: vec(0.1, 0.995) // sem 0.1 -> below threshold
+    // 'cat' has no embedding
+  }
+
+  function makeSearch(opts: { enabled?: boolean; embedFails?: boolean } = {}) {
+    const fakeOrganizer = {
+      getAllGifs: () => fixtures,
+      getGifsInFolder: (folderId: string) => fixtures.filter((g) => g.folderId === folderId)
+    } as unknown as GifOrganizerClass
+    const store = {
+      getAllVectors: () =>
+        Object.entries(vectors).map(([id, vector]) => ({ key: { id, type: 'local' }, vector }))
+    }
+    const embedder = {
+      modelId: 'test',
+      dim: 2,
+      embedImage: async () => vec(0, 0),
+      embedText: async (text: string) => {
+        if (opts.embedFails) throw new Error('model not downloaded')
+        return text === 'happy' ? vec(1, 0) : vec(0, 1)
+      },
+      dispose: () => undefined
+    }
+    return new EnhancedSearch(fakeOrganizer, {
+      store: store as never,
+      embedder,
+      enabled: () => opts.enabled ?? true
+    })
+  }
+
+  it('returns semantic-only match above threshold', async () => {
+    const result = await makeSearch().search({ query: 'happy' })
+    const ids = result.items.map((g) => g.id)
+    expect(ids).toContain('joy')
+    expect(ids).not.toContain('meh')
+  })
+
+  it('keeps fuzzy-only matches for gifs without embeddings', async () => {
+    const result = await makeSearch().search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toContain('cat')
+  })
+
+  it('semantic disabled falls back to fuzzy only', async () => {
+    const result = await makeSearch({ enabled: false }).search({ query: 'happy' })
+    expect(result.items).toEqual([])
+  })
+
+  it('falls back to fuzzy only when embedText throws', async () => {
+    const result = await makeSearch({ embedFails: true }).search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toEqual(['cat'])
+  })
+
+  it('respects folder filter for semantic matches', async () => {
+    const result = await makeSearch().search({ query: 'happy', folders: ['f2'] })
+    expect(result.items.map((g) => g.id)).toEqual(['joy2'])
+  })
+})
+
 describe.skipIf(!sqliteAvailable)('EnhancedSearch.getSuggestedTags (with a real database)', () => {
   let closeDatabase: typeof DatabaseModule.closeDatabase
   let initializeDatabase: typeof DatabaseModule.initializeDatabase

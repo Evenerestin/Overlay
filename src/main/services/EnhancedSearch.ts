@@ -1,15 +1,35 @@
 import Fuse from 'fuse.js'
 import { TagInfo } from '../../shared/ipc-contract'
 import { GifItem, SearchOptions, SearchResult } from '../../shared/types'
+import type { Embedder } from '../ai/Embedder'
+import type { EmbeddingStore } from '../ai/EmbeddingStore'
+import { dot } from '../ai/vectorMath'
 import { getDatabaseManager } from '../database/Database'
+import log from '../logger'
 import { GifOrganizer } from './GifOrganizer'
+
+export interface SemanticDeps {
+  store: Pick<EmbeddingStore, 'getAllVectors'>
+  embedder: Embedder
+  enabled: () => boolean
+}
+
+/** Raw CLIP cosine at/above which a gif counts as a semantic match. */
+const SEM_MATCH_THRESHOLD = 0.22
+/** Linear rescale of raw cosine into [0, 1]: clamp((sem - OFFSET) / RANGE). */
+const SEM_SCALE_OFFSET = 0.15
+const SEM_SCALE_RANGE = 0.2
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 
 export class EnhancedSearch {
   private db = getDatabaseManager()
   private gifOrganizer: GifOrganizer
+  private semantic?: SemanticDeps
 
-  constructor(gifOrganizer: GifOrganizer) {
+  constructor(gifOrganizer: GifOrganizer, semantic?: SemanticDeps) {
     this.gifOrganizer = gifOrganizer
+    this.semantic = semantic
   }
 
   async search(options: SearchOptions): Promise<SearchResult> {
@@ -26,7 +46,7 @@ export class EnhancedSearch {
     gifs = this.applyFilters(gifs, options)
 
     if (options.query && options.query.trim()) {
-      gifs = this.fuzzySearch(gifs, options.query)
+      gifs = await this.hybridSearch(gifs, options.query.trim())
     }
 
     gifs = this.sortResults(gifs, options.sortBy || 'relevance', options.sortOrder || 'desc')
@@ -96,7 +116,49 @@ export class EnhancedSearch {
     return filtered
   }
 
-  private fuzzySearch(gifs: GifItem[], query: string): GifItem[] {
+  /**
+   * Fuzzy + (optional) CLIP semantic scoring. Returns matching gifs ordered by
+   * combined score (desc). Falls back to fuzzy-only if semantics are disabled
+   * or the text embedding fails (e.g. model not downloaded / offline).
+   */
+  private async hybridSearch(gifs: GifItem[], query: string): Promise<GifItem[]> {
+    const fuzzy = this.fuzzyScores(gifs, query)
+    const semantic = await this.semanticScores(query)
+
+    const scored: { gif: GifItem; score: number }[] = []
+    for (const gif of gifs) {
+      const k = `${gif.type}:${gif.id}`
+      const f = fuzzy.get(k)
+      const sem = semantic?.get(k)
+      const semMatch = sem !== undefined && sem >= SEM_MATCH_THRESHOLD
+      if (f === undefined && !semMatch) continue
+      const semScaled = sem === undefined ? 0 : clamp01((sem - SEM_SCALE_OFFSET) / SEM_SCALE_RANGE)
+      const score = semantic ? 0.5 * (f ?? 0) + 0.5 * semScaled : (f ?? 0)
+      scored.push({ gif, score })
+    }
+    scored.sort((a, b) => b.score - a.score)
+    return scored.map((s) => s.gif)
+  }
+
+  /** Map of "type:id" -> raw cosine similarity, or null when semantics are unavailable. */
+  private async semanticScores(query: string): Promise<Map<string, number> | null> {
+    const sem = this.semantic
+    if (!sem || !sem.enabled()) return null
+    try {
+      const textVec = await sem.embedder.embedText(query)
+      const out = new Map<string, number>()
+      for (const { key, vector } of sem.store.getAllVectors(sem.embedder.modelId)) {
+        out.set(`${key.type}:${key.id}`, dot(textVec, vector))
+      }
+      return out
+    } catch (err) {
+      log.warn('Semantic search unavailable, falling back to fuzzy only:', err)
+      return null
+    }
+  }
+
+  /** Map of "type:id" -> fuzzy similarity (1 - fuse score) for fuzzy matches only. */
+  private fuzzyScores(gifs: GifItem[], query: string): Map<string, number> {
     const fuse = new Fuse(gifs, {
       keys: [
         { name: 'title', weight: 0.6 },
@@ -108,8 +170,11 @@ export class EnhancedSearch {
       ignoreLocation: true
     })
 
-    const results = fuse.search(query)
-    return results.map((result) => result.item)
+    const out = new Map<string, number>()
+    for (const r of fuse.search(query)) {
+      out.set(`${r.item.type}:${r.item.id}`, 1 - (r.score ?? 1))
+    }
+    return out
   }
 
   private sortResults(

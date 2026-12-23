@@ -1,4 +1,4 @@
-import type { GifKey } from '../../shared/types'
+import type { GifKey, IndexProgress } from '../../shared/types'
 import log from '../logger'
 import type { GifOrganizer } from '../services/GifOrganizer'
 import type { Embedder } from './Embedder'
@@ -6,7 +6,7 @@ import type { EmbeddingStore } from './EmbeddingStore'
 import { extractFrames as defaultExtractFrames, loadGifImage } from './frames'
 import { centroid } from './vectorMath'
 
-export type IndexProgress = { done: number; total: number; running: boolean }
+export type { IndexProgress }
 
 const FRAME_COUNT = 3
 
@@ -84,6 +84,10 @@ export class EmbeddingIndexer {
     }
   }
 
+  getProgress(): IndexProgress {
+    return { done: this.done, total: this.total, running: this.running }
+  }
+
   onProgress(cb: (p: IndexProgress) => void): () => void {
     this.listeners.add(cb)
     return () => this.listeners.delete(cb)
@@ -95,7 +99,7 @@ export class EmbeddingIndexer {
   }
 
   private emit(): void {
-    const p: IndexProgress = { done: this.done, total: this.total, running: this.running }
+    const p = this.getProgress()
     for (const cb of this.listeners) {
       try {
         cb(p)

@@ -76,11 +76,15 @@ export const ipcSchemas = {
       theme: z.enum(['light', 'dark', 'auto']).optional(),
       hotkey: z.string().min(1).optional(),
       downloadDir: z.string().nullable().optional(),
-      autoPasteEnabled: z.boolean().optional()
+      autoPasteEnabled: z.boolean().optional(),
+      semanticSearchEnabled: z.boolean().optional(),
+      aiTaggingEnabled: z.boolean().optional()
     })
   ]),
   'choose-directory': z.tuple([]),
   'open-in-explorer': z.tuple([z.string()]),
   'delete-all-gifs': z.tuple([]),
-  'get-main-window-maximized': z.tuple([])
+  'get-main-window-maximized': z.tuple([]),
+  'ai:index-status': z.tuple([]),
+  'ai:reindex': z.tuple([])
 } satisfies Record<IpcChannel, z.ZodTuple>

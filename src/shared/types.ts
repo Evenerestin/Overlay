@@ -186,7 +186,14 @@ export interface AppSettings {
   hotkey: string
   downloadDir: string | null
   autoPasteEnabled: boolean
+  /** CLIP-based hybrid search; enabling it downloads the model (~150 MB) and indexes the library. */
+  semanticSearchEnabled: boolean
+  /** Automatic AI tagging of new gifs (Task 6). */
+  aiTaggingEnabled: boolean
 }
+
+/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
+export type IndexProgress = { done: number; total: number; running: boolean }
 
 export interface AppState {
   currentFolder: string | null

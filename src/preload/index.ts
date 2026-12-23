@@ -5,6 +5,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 // file (see src/main/logger.ts).
 import 'electron-log/preload'
 import type { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
+import type { IndexProgress } from '../shared/types'
 
 async function call<C extends IpcChannel>(
   channel: C,
@@ -71,6 +72,17 @@ const api = {
       call('update-settings', updates),
     chooseDirectory: () => call('choose-directory'),
     openInExplorer: (filePath: string) => call('open-in-explorer', filePath)
+  },
+  ai: {
+    getIndexStatus: () => call('ai:index-status'),
+    reindex: () => call('ai:reindex'),
+    onIndexProgress: (callback: (progress: IndexProgress) => void) => {
+      const listener = (_event: unknown, progress: IndexProgress) => callback(progress)
+      ipcRenderer.on('ai:index-progress', listener)
+      return (): void => {
+        ipcRenderer.removeListener('ai:index-progress', listener)
+      }
+    }
   },
   overlay: {
     toggle: () => ipcRenderer.send('toggle-overlay'),

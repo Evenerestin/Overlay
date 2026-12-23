@@ -12,6 +12,7 @@ import {
 import { modals } from '@mantine/modals'
 import { useEffect, useState } from 'react'
 import { AppSettings } from '../../../shared/types'
+import { AiSettingsSection } from '../components/AiSettingsSection'
 import { SectionLabel } from '../components/SectionLabel'
 
 interface SettingsProps {
@@ -150,6 +151,8 @@ export function Settings({ opened, onClose, onDataCleared }: SettingsProps): Rea
             checked={settings.autoPasteEnabled}
             onChange={(e) => applyUpdate({ autoPasteEnabled: e.currentTarget.checked })}
           />
+
+          <AiSettingsSection settings={settings} applyUpdate={applyUpdate} />
 
           <Stack gap="xs">
             <SectionLabel c="red">Danger Zone</SectionLabel>
