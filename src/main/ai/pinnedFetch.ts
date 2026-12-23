@@ -47,24 +47,43 @@ export function createPinnedFetch(lookup: LookupFunction = guardedLookup()): Pin
   return (url, { signal }) =>
     new Promise<Response>((resolve, reject) => {
       const mod = url.protocol === 'https:' ? https : http
-      const req = mod.request(url, { method: 'GET', lookup, signal }, (res) => {
-        const headers = new Headers()
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (v === undefined) continue
-          for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one)
+      // agent: false — a fresh socket per request, so every connect goes
+      // through the guarded lookup (no reused keep-alive sockets).
+      const req = mod.request(url, { method: 'GET', lookup, signal, agent: false }, (res) => {
+        // Anything thrown here would escape into the http emitter (uncaught,
+        // promise never settles), so every failure is funneled into reject.
+        try {
+          resolve(toResponse(res))
+        } catch (err) {
+          res.destroy()
+          reject(err)
         }
-        const status = res.statusCode ?? 0
-        const nullBody = status === 204 || status === 304
-        if (nullBody) res.resume()
-        resolve(
-          new Response(
-            nullBody ? null : (Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>),
-            // Response forbids status < 200; such codes don't occur for GET here.
-            { status: status < 200 ? 502 : status, headers }
-          )
-        )
       })
       req.on('error', reject)
       req.end()
     })
+}
+
+const NULL_BODY_STATUSES = new Set([204, 205, 304])
+
+function toResponse(res: http.IncomingMessage): Response {
+  const raw = res.statusCode ?? 0
+  if (!Number.isInteger(raw) || raw < 100 || raw > 599) {
+    throw new Error(`Invalid HTTP status: ${raw}`)
+  }
+  // Response forbids status < 200; informational codes don't occur for GET here.
+  const status = raw < 200 ? 502 : raw
+  const headers = new Headers()
+  for (const [k, v] of Object.entries(res.headers)) {
+    if (v === undefined) continue
+    for (const one of Array.isArray(v) ? v : [v]) headers.append(k, one)
+  }
+  if (NULL_BODY_STATUSES.has(status)) {
+    res.resume()
+    return new Response(null, { status, headers })
+  }
+  return new Response(Readable.toWeb(res) as unknown as ReadableStream<Uint8Array>, {
+    status,
+    headers
+  })
 }
