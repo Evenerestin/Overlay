@@ -182,6 +182,10 @@ function createOverlayWindow(): Promise<void> {
   overlayWindow.setIgnoreMouseEvents(false)
 
   overlayWindow.on('blur', () => {
+    // Windows can emit a second `blur` for a window that is already hidden
+    // (seen in logs as two "Auto-hiding on blur" lines per open/close) —
+    // nothing to do in that case.
+    if (!overlayWindow?.isVisible()) return
     const sinceShow = Date.now() - lastOverlayShowAt
     if (
       overlayWindow &&

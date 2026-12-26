@@ -115,6 +115,22 @@ public class OverlayInput {
   const ushort VK_CONTROL = 0x11;
   const ushort VK_V = 0x56;
 
+  const uint INPUT_MOUSE = 0;
+  const uint MOUSEEVENTF_MOVE = 0x0001;
+
+  // Windows only lets the process that received the last input event change
+  // the foreground window. Injecting a zero-distance mouse move makes this
+  // host that process, so the following SetForegroundWindow is honored —
+  // without AttachThreadInput (which froze the app) and without an Alt tap
+  // (which put the target window into menu mode, freezing its rendering
+  // until clicked). A 0px move has no visible or app-level effect.
+  public static uint SendInputNudge() {
+    INPUT[] inputs = new INPUT[1];
+    inputs[0].type = INPUT_MOUSE;
+    inputs[0].U.mi.dwFlags = MOUSEEVENTF_MOVE;
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+  }
+
   public static uint SendCtrlV() {
     INPUT[] inputs = new INPUT[4];
 
@@ -391,34 +407,21 @@ export async function pasteToLastFocusedWindow(): Promise<{ ok: boolean; error?:
 
   log.info('[pasteAutomation] Restoring focus to handle:', lastFocusedHandle)
 
-  // Crucially we do NOT hide the overlay before restoring focus. Windows only
-  // lets a process change the foreground window if it (or a thread it is
-  // attached to) currently owns the foreground — and right now the overlay,
-  // owned by our main process, IS the foreground window. The PowerShell host
-  // attaches to the overlay's input thread to inherit that privilege, then
-  // SetForegroundWindow(target) succeeds. If we hid the overlay first, our
-  // process would no longer own the foreground and the (idle, startup-spawned)
-  // host would be refused — which is exactly why paste silently failed after
-  // the move to a persistent host. The overlay is hidden afterward instead.
+  // The overlay is hidden only after the switch (below). The PowerShell host
+  // gains the right to change the foreground via an injected input nudge (see
+  // OverlayInput.SendInputNudge) — not AttachThreadInput, which froze the app.
   //
   // We poll GetForegroundWindow until it actually equals the target (or a cap
   // elapses) before sending Ctrl+V, so the cold first switch after launch (which
   // takes longer than later warm ones) isn't missed by a too-short fixed sleep.
-  const overlayHandle = overlayWindow.getNativeWindowHandle().readBigUInt64LE(0).toString()
   const targetPtr = `[IntPtr]${lastFocusedHandle}`
   const script = [
-    '$curThread = [OverlayWin32]::GetCurrentThreadId()',
-    // Attach to the overlay's own thread (the current foreground owner) to
-    // inherit foreground-change rights, not to whatever GetForegroundWindow
-    // happens to report.
-    '$procId = 0',
-    `$fgThread = [OverlayWin32]::GetWindowThreadProcessId([IntPtr]${overlayHandle}, [ref]$procId)`,
-    'if ($fgThread -ne $curThread) { [OverlayWin32]::AttachThreadInput($curThread, $fgThread, $true) | Out-Null }',
-    `[OverlayWin32]::SetForegroundWindow(${targetPtr}) | Out-Null`,
-    'if ($fgThread -ne $curThread) { [OverlayWin32]::AttachThreadInput($curThread, $fgThread, $false) | Out-Null }',
-    '$deadline = [DateTime]::Now.AddMilliseconds(1000)',
+    '$deadline = [DateTime]::Now.AddMilliseconds(800)',
     '$landed = $false',
-    `while ([DateTime]::Now -lt $deadline) { if ([OverlayWin32]::GetForegroundWindow() -eq ${targetPtr}) { $landed = $true; break }; Start-Sleep -Milliseconds 20 }`,
+    // Input nudge (see SendInputNudge) grants foreground rights, then switch. Retried
+    // every 100 ms because the first switch after the overlay opens is
+    // sometimes still refused.
+    `while ([DateTime]::Now -lt $deadline) { if ([OverlayWin32]::GetForegroundWindow() -eq ${targetPtr}) { $landed = $true; break }; [OverlayInput]::SendInputNudge() | Out-Null; [OverlayWin32]::SetForegroundWindow(${targetPtr}) | Out-Null; Start-Sleep -Milliseconds 100 }`,
     // Small settle even after focus is confirmed — the window is foreground
     // but its input queue may need a beat before it accepts injected keys.
     'Start-Sleep -Milliseconds 40',
