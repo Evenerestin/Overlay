@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IpcChannel } from '../shared/ipc-contract'
+import { MAX_ID_LENGTH, MAX_MEDIA_URL_LENGTH, MAX_TITLE_LENGTH } from './remote/constants'
 
 const gifType = z.enum(['local', 'bookmark'])
 
@@ -20,6 +21,22 @@ const httpUrl = z.string().refine((value) => {
     return false
   }
 }, 'Must be an http(s) URL')
+
+const gifProvider = z.enum(['klipy', 'giphy'])
+const remoteCursor = z.string().max(200).nullable()
+const mediaUrl = z.string().max(MAX_MEDIA_URL_LENGTH)
+const dimension = z.number().finite().nonnegative()
+
+/** Shape only: where `url` may point is checked in remote/validateRemoteSend.ts. */
+const remoteGif = z.object({
+  provider: gifProvider,
+  id: z.string().max(MAX_ID_LENGTH),
+  title: z.string().max(MAX_TITLE_LENGTH),
+  previewUrl: mediaUrl,
+  previewWidth: dimension,
+  previewHeight: dimension,
+  url: mediaUrl
+})
 
 export const ipcSchemas = {
   'get-folder-tree': z.tuple([]),
@@ -88,7 +105,8 @@ export const ipcSchemas = {
       downloadDir: z.string().nullable().optional(),
       autoPasteEnabled: z.boolean().optional(),
       semanticSearchEnabled: z.boolean().optional(),
-      aiTaggingEnabled: z.boolean().optional()
+      aiTaggingEnabled: z.boolean().optional(),
+      gifProvider: gifProvider.optional()
     })
   ]),
   'choose-directory': z.tuple([]),
@@ -106,5 +124,10 @@ export const ipcSchemas = {
   'ai:apply-tags': z.tuple([
     z.object({ id: z.string(), type: gifType }),
     z.object({ tags: z.array(z.string().max(100)).max(50), description: z.string().max(2000) })
-  ])
+  ]),
+  'remote:search': z.tuple([z.string().max(200), remoteCursor]),
+  'remote:trending': z.tuple([remoteCursor]),
+  'remote:send': z.tuple([remoteGif]),
+  'remote:set-key': z.tuple([gifProvider, z.string().max(500).nullable()]),
+  'remote:has-key': z.tuple([gifProvider])
 } satisfies Record<IpcChannel, z.ZodTuple>

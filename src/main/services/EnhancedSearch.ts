@@ -25,8 +25,14 @@ export const TEXT_EMBED_TIMEOUT_MS = 1500
 /** Min gap between repeated "semantic unavailable" warnings (avoid per-keystroke spam). */
 const FALLBACK_LOG_INTERVAL_MS = 60_000
 
-/** Raw CLIP cosine at/above which a gif counts as a semantic match. */
-const SEM_MATCH_THRESHOLD = 0.22
+/**
+ * Raw CLIP cosine at/above which a gif can count as a semantic match. Text-to-image
+ * cosines are compressed (unrelated GIFs score about 0.21-0.24, real matches 0.26-0.31
+ * for ViT-B/32), so an absolute cut alone lets almost everything through.
+ */
+const SEM_MATCH_THRESHOLD = 0.25
+/** A semantic match must also be within this much of the best score for the query. */
+const SEM_RELATIVE_MARGIN = 0.02
 /** Linear rescale of raw cosine into [0, 1]: clamp((sem - OFFSET) / RANGE). */
 const SEM_SCALE_OFFSET = 0.15
 const SEM_SCALE_RANGE = 0.2
@@ -45,6 +51,16 @@ export class EnhancedSearch {
   constructor(gifOrganizer: GifOrganizer, semantic?: SemanticDeps) {
     this.gifOrganizer = gifOrganizer
     this.semantic = semantic
+  }
+
+  /**
+   * Starts the worker and loads the text model ahead of the first query, which would
+   * otherwise hit the timeout while the model loads and get fuzzy-only results.
+   */
+  warmUp(): void {
+    const sem = this.semantic
+    if (!sem || !sem.enabled() || this.embedInFlight) return
+    this.coalescedEmbed(sem, 'a gif').catch((err) => log.debug('Search warm-up failed:', err))
   }
 
   async search(options: SearchOptions): Promise<SearchResult> {
@@ -140,12 +156,19 @@ export class EnhancedSearch {
     const fuzzy = this.fuzzyScores(gifs, query)
     const semantic = await this.semanticScores(query)
 
+    let best = Number.NEGATIVE_INFINITY
+    for (const gif of gifs) {
+      const sem = semantic?.get(`${gif.type}:${gif.id}`)
+      if (sem !== undefined && sem > best) best = sem
+    }
+    const semCutoff = Math.max(SEM_MATCH_THRESHOLD, best - SEM_RELATIVE_MARGIN)
+
     const scored: { gif: GifItem; score: number }[] = []
     for (const gif of gifs) {
       const k = `${gif.type}:${gif.id}`
       const f = fuzzy.get(k)
       const sem = semantic?.get(k)
-      const semMatch = sem !== undefined && sem >= SEM_MATCH_THRESHOLD
+      const semMatch = sem !== undefined && sem >= semCutoff
       if (f === undefined && !semMatch) continue
       const semScaled = sem === undefined ? 0 : clamp01((sem - SEM_SCALE_OFFSET) / SEM_SCALE_RANGE)
       const score = semantic ? 0.5 * (f ?? 0) + 0.5 * semScaled : (f ?? 0)

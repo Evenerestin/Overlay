@@ -4,7 +4,7 @@ import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
 import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from '../shared/types'
 import { AutoTagger } from './ai/AutoTagger'
 import { AutoTagQueue } from './ai/AutoTagQueue'
-import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
+import { getApiKey, getSecret, hasApiKey, hasSecret, setApiKey, setSecret } from './ai/apiKeyStore'
 import { MODEL_ID } from './ai/constants'
 import { disposeEmbedder, getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
@@ -15,6 +15,10 @@ import { updateAccelerator } from './globalShortcutManager'
 import { ipcSchemas } from './ipc-schemas'
 import log from './logger'
 import { copyFileToClipboard, pasteToLastFocusedWindow } from './pasteAutomation'
+import type { GifProvider } from './remote/GifProvider'
+import { GiphyProvider } from './remote/GiphyProvider'
+import { KlipyProvider } from './remote/KlipyProvider'
+import { validateRemoteSend } from './remote/validateRemoteSend'
 import { EnhancedSearch } from './services/EnhancedSearch'
 import { FolderManager } from './services/FolderManager'
 import { GifOrganizer } from './services/GifOrganizer'
@@ -38,6 +42,55 @@ function findGif(key: GifKey): LocalGif | BookmarkedGif {
     key.type === 'local' ? gifOrganizer.getLocalGif(key.id) : gifOrganizer.getBookmark(key.id)
   if (!gif) throw new Error('GIF nie istnieje.')
   return gif
+}
+
+/** Built per call so a changed provider or key takes effect immediately. */
+function getGifProvider(): GifProvider {
+  const id = settingsManager.getAll().gifProvider
+  const options = { apiKey: getSecret(id) ?? '' }
+  return id === 'giphy' ? new GiphyProvider(options) : new KlipyProvider(options)
+}
+
+/**
+ * The send path shared by local, bookmarked and remote GIFs: put the GIF on the
+ * clipboard, then paste it if auto-paste is on. `afterCopy` runs only when the
+ * copy succeeded, before the paste.
+ */
+async function copyAndAutoPaste(
+  channel: 'send-gif' | 'remote:send',
+  copy: () => void | Promise<void>,
+  afterCopy?: () => Promise<void>
+): Promise<IpcChannels['remote:send']['result']> {
+  try {
+    await copy()
+  } catch (error) {
+    return {
+      success: false,
+      method: 'clipboard',
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  await afterCopy?.()
+
+  if (settingsManager.getAll().autoPasteEnabled) {
+    // Awaited (not fire-and-forget) so it completes — and hides the overlay
+    // itself — before the handler returns and the renderer calls
+    // overlay.close(). Auto-paste needs the overlay to remain the foreground
+    // window while it restores focus to the target (see pasteToLastFocusedWindow);
+    // letting the renderer hide it first would break that. Failures are
+    // swallowed: the GIF is already on the clipboard for a manual paste.
+    try {
+      const result = await pasteToLastFocusedWindow()
+      if (!result.ok) {
+        log.warn(`[${channel}] Auto-paste did not run:`, result.error)
+      }
+    } catch (error) {
+      log.error(`[${channel}] Auto-paste failed:`, error)
+    }
+  }
+
+  return { success: true, method: 'clipboard' }
 }
 
 // Sequential auto-tag queue, separate from the embedding indexer so an API
@@ -69,6 +122,11 @@ export function shutdownServices(): void {
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
 /** Lets index.ts (which owns the actual BrowserWindow instance) supply it here without a circular import — same pattern as setOverlayWindowGetter in pasteAutomation.ts. */
+/** Loads the search model before the user types; a no-op when semantic search is off. */
+export function warmUpSearch(): void {
+  enhancedSearch?.warmUp()
+}
+
 export function setMainWindowGetter(getter: () => BrowserWindow | null): void {
   mainWindowGetter = getter
 }
@@ -107,7 +165,10 @@ export async function initializeServices() {
 
   await gifOrganizer.backfillMissingDimensions()
 
-  if (semanticEnabled()) embeddingIndexer.backfill()
+  if (semanticEnabled()) {
+    embeddingIndexer.backfill()
+    enhancedSearch.warmUp()
+  }
 
   log.info('Services initialized')
 }
@@ -294,57 +355,34 @@ export function registerIpcHandlers() {
       return { success: false, method: 'clipboard' as const, error: 'GIF not found' }
     }
 
-    try {
-      if (type === 'local') {
-        // nativeImage only reliably decodes PNG/JPEG (GIF support is not
-        // guaranteed), and even when it does decode, clipboard.writeImage()
-        // copies a static bitmap — animation would be lost either way. On
-        // Windows, put the actual file on the clipboard instead (the same
-        // as copying it in Explorer), so pasting attaches the real animated
-        // GIF.
-        if (process.platform === 'win32') {
-          const result = await copyFileToClipboard((gif as LocalGif).filePath)
-          if (!result.ok) {
-            throw new Error(result.error || 'Failed to copy GIF file to clipboard')
+    return copyAndAutoPaste(
+      'send-gif',
+      async () => {
+        if (type === 'local') {
+          // nativeImage only reliably decodes PNG/JPEG (GIF support is not
+          // guaranteed), and even when it does decode, clipboard.writeImage()
+          // copies a static bitmap — animation would be lost either way. On
+          // Windows, put the actual file on the clipboard instead (the same
+          // as copying it in Explorer), so pasting attaches the real animated
+          // GIF.
+          if (process.platform === 'win32') {
+            const result = await copyFileToClipboard((gif as LocalGif).filePath)
+            if (!result.ok) {
+              throw new Error(result.error || 'Failed to copy GIF file to clipboard')
+            }
+          } else {
+            const image = nativeImage.createFromPath((gif as LocalGif).filePath)
+            if (image.isEmpty()) {
+              throw new Error('Failed to load image data for clipboard')
+            }
+            clipboard.writeImage(image)
           }
         } else {
-          const image = nativeImage.createFromPath((gif as LocalGif).filePath)
-          if (image.isEmpty()) {
-            throw new Error('Failed to load image data for clipboard')
-          }
-          clipboard.writeImage(image)
+          clipboard.writeText((gif as BookmarkedGif).url)
         }
-      } else {
-        clipboard.writeText((gif as BookmarkedGif).url)
-      }
-    } catch (error) {
-      return {
-        success: false,
-        method: 'clipboard' as const,
-        error: error instanceof Error ? error.message : String(error)
-      }
-    }
-
-    await gifOrganizer.incrementUsage(gifId, type)
-
-    if (settingsManager.getAll().autoPasteEnabled) {
-      // Awaited (not fire-and-forget) so it completes — and hides the overlay
-      // itself — before this handler returns and the renderer calls
-      // overlay.close(). Auto-paste needs the overlay to remain the foreground
-      // window while it restores focus to the target (see pasteToLastFocusedWindow);
-      // letting the renderer hide it first would break that. Failures are
-      // swallowed: the GIF is already on the clipboard for a manual paste.
-      try {
-        const result = await pasteToLastFocusedWindow()
-        if (!result.ok) {
-          log.warn('[send-gif] Auto-paste did not run:', result.error)
-        }
-      } catch (error) {
-        log.error('[send-gif] Auto-paste failed:', error)
-      }
-    }
-
-    return { success: true, method: 'clipboard' as const }
+      },
+      () => gifOrganizer.incrementUsage(gifId, type)
+    )
   })
 
   // ======================================================================== Misc
@@ -373,7 +411,10 @@ export function registerIpcHandlers() {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
     const isSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
-    if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
+    if (!wasSemanticEnabled && isSemanticEnabled) {
+      embeddingIndexer.backfill()
+      enhancedSearch.warmUp()
+    }
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
     if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
 
@@ -476,6 +517,23 @@ export function registerIpcHandlers() {
   handle('get-main-window-maximized', async () => {
     return mainWindowGetter()?.isMaximized() ?? false
   })
+
+  // ======================================================================== Remote providers
+  // Results are returned as they come: nothing is cached or stored.
+
+  handle('remote:search', async (query, cursor) => getGifProvider().search(query, cursor))
+
+  handle('remote:trending', async (cursor) => getGifProvider().trending(cursor))
+
+  handle('remote:send', async (gif) => {
+    const error = validateRemoteSend(gif, settingsManager.getAll().gifProvider)
+    if (error) return { success: false, method: 'clipboard' as const, error }
+    return copyAndAutoPaste('remote:send', () => clipboard.writeText(gif.url))
+  })
+
+  handle('remote:set-key', async (provider, key) => setSecret(provider, key))
+
+  handle('remote:has-key', async (provider) => hasSecret(provider))
 
   log.info('IPC handlers registered')
 }
