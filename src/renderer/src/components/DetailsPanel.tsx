@@ -58,13 +58,13 @@ async function resolveGifTypes(ids: string[]): Promise<{ id: string; type: GifTy
     .filter((entry): entry is { id: string; type: GifType } => entry !== null)
 }
 
-/** Uses the local model when it is enabled and ready, Claude (opt-in, checked by main) otherwise. */
+/**
+ * The local model when local AI is on, Claude (opt-in, checked by main) otherwise. No
+ * fallback to Claude: a busy or loading Ollama is reported, not silently swapped.
+ */
 async function suggestTagsFor(key: GifKey): Promise<TagSuggestion> {
   const settings = await window.api.system.getSettings()
-  if (settings.localAiEnabled) {
-    const status = await window.api.ai.getOllamaStatus()
-    if (status.running && status.visionModel) return window.api.ai.suggestTagsLocal(key)
-  }
+  if (settings.localAiEnabled) return window.api.ai.suggestTagsLocal(key)
   return window.api.ai.suggestTags(key)
 }
 

@@ -53,9 +53,12 @@ export class LocalDescriber {
         if (options.signal?.aborted) throw error
         log.warn('Ollama description request failed:', error)
         // The cause lets DescriptionIndexer tell "Ollama is down" from a bad answer.
+        const timedOut = error instanceof Error && error.name === 'TimeoutError'
         throw Object.assign(
           new Error(
-            'Nie udało się wygenerować opisu. Sprawdź, czy Ollama działa i ma pobrany model.'
+            timedOut
+              ? 'Ollama nie odpowiedziała na czas: model może się jeszcze ładować albo opisywać inne GIF-y. Spróbuj za chwilę.'
+              : 'Nie udało się wygenerować opisu. Sprawdź, czy Ollama działa i ma pobrany model.'
           ),
           { cause: error }
         )
