@@ -436,7 +436,14 @@ export function registerIpcHandlers() {
     await new AutoTagger({ organizer: gifOrganizer }).apply(findGif(key), suggestion)
   })
 
-  handle('ai:ollama-status', async () => ollama.status())
+  handle('ai:ollama-status', async () => {
+    const status = await ollama.status()
+    // Models may have been pulled since the last backfill. Skipped while a batch is running,
+    // so repeated checks don't queue anything twice.
+    const ready = status.running && status.visionModel && status.embedModel
+    if (ready && !descriptionIndexer.getProgress().running) descriptionIndexer.backfill()
+    return status
+  })
 
   handle('ai:describe-status', async () => descriptionIndexer.getProgress())
 
