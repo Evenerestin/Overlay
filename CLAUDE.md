@@ -45,7 +45,7 @@ This sandbox generally cannot launch a real Electron GUI process, and native mod
 ### IPC: single source of truth pattern
 
 `src/shared/ipc-contract.ts` defines `IpcChannels`, one entry per channel mapping to `{ args: [...], result: T }`. Everything else is generated/typed against it:
-- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls,ai}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
+- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls,ai,remote}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
 - `src/main/ipcHandlers.ts` registers every handler through a generic `handle<C>(channel, fn)` helper that (1) validates raw args against `src/main/ipc-schemas.ts`'s zod schema for that channel, (2) calls `fn`, (3) catches any error into `{ ok: false, error }` instead of letting it reject the IPC promise with a raw stack trace.
 - Both processes' `windows` run with `sandbox: true`. When adding a new IPC channel: add the entry to `IpcChannels`, add a zod schema in `ipc-schemas.ts`, add the handler in `ipcHandlers.ts`, add the wrapper method in `preload/index.ts`. All four must stay in sync — nothing enforces it automatically except type errors.
 - The `overlay.toggle`/`overlay.close` and `windowControls.minimize`/`toggleMaximize`/`close` channels are fire-and-forget `ipcRenderer.send`, not `invoke` — they don't go through the `IpcResult` wrapper.
@@ -99,6 +99,15 @@ Two independent, **opt-in** features (both default off in `AppSettings`): `seman
 - `AutoTagger.ts` sends 3 frames to `AUTO_TAG_MODEL` (`claude-opus-5-5`) using structured outputs (`output_config.format` via `zodOutputFormat`) with `effort: 'low'`. Don't switch to forced `tool_choice` — it returns a 400 on this model. No server-side fallbacks (model/retry) exist yet.
 - The API key is stored only via `safeStorage` (`apiKeyStore.ts`), never plaintext, and never sent to the renderer — the renderer can only `setApiKey` and ask `hasApiKey`.
 - `AutoTagQueue` runs jobs sequentially; `cancelAll()` on opt-out drops queued and in-flight jobs.
+
+### Remote GIF providers (`src/main/remote/`)
+
+- `GifProvider` interface (`search`/`trending` returning `RemoteGifPage`). `KlipyProvider` uses KLIPY's Tenor-compatible v2 API (`api.klipy.com/v2`); `GiphyProvider` uses GIPHY v1 (`api.giphy.com/v1`). Base URLs are fixed in `constants.ts`. A provider is built per call in `ipcHandlers.ts` `getGifProvider()` from settings `gifProvider` (default `klipy`) plus its key.
+- Keys are entered by the user and stored via `safeStorage` in `apiKeyStore.ts` (generic `setSecret`/`getSecret`/`hasSecret` by `SecretName`), never sent to the renderer (`remote:set-key` / `remote:has-key` only). The key goes in the query string only; never log URLs or put them in errors (`requestJson` logs provider + status only).
+- Provider terms — don't loosen: no storing, caching or proxying of media or URLs; no mixing providers in one grid; no client-side reordering or filtering of results; attribution: KLIPY search placeholder `Search KLIPY`, GIPHY `Powered By GIPHY`. Remote GIFs never enter the DB or the Dashboard; results are returned as they come.
+- Send (`remote:send`): `validateRemoteSend` checks the GIF's provider matches the active setting and `isAllowedMediaUrl` (https, provider domain or subdomain, no credentials/port, no whitespace/backslash) before the URL is copied. Copy + auto-paste goes through the same `copyAndAutoPaste` helper as `send-gif`.
+- CSP `img-src` in `src/renderer/index.html` adds `https://*.klipy.com https://*.giphy.com` (alongside `'self' data: local-file:`). Keep these in sync with `MEDIA_DOMAINS` in `GifProvider.ts`.
+- Overlay show/hide: main sends `overlay-visibility` (`window.api.overlay.onVisibilityChange`) on the overlay's `show`/`hide`. This exists because `backgroundThrottling: false` keeps the page "visible" while hidden, so `visibilitychange` can't be relied on to detect a re-show.
 
 ### Logging
 
