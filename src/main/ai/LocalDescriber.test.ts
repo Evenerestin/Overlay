@@ -90,8 +90,12 @@ describe('LocalDescriber.suggest', () => {
 
   it('maps Ollama failures to a Polish message', async () => {
     const { describer, generateJson } = makeDescriber(null)
-    generateJson.mockRejectedValue(new TypeError('fetch failed'))
-    await expect(describer.suggest(gif)).rejects.toThrow(/Nie udało się wygenerować opisu/)
+    const cause = new TypeError('fetch failed')
+    generateJson.mockRejectedValue(cause)
+    await expect(describer.suggest(gif)).rejects.toMatchObject({
+      message: expect.stringMatching(/Nie udało się wygenerować opisu/),
+      cause
+    })
   })
 
   it('passes the original error through when the caller aborted', async () => {

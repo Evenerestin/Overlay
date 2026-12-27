@@ -6,9 +6,13 @@ import { AutoTagger } from './ai/AutoTagger'
 import { AutoTagQueue } from './ai/AutoTagQueue'
 import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
 import { MODEL_ID } from './ai/constants'
+import { DescriptionIndexer } from './ai/DescriptionIndexer'
+import { DescriptionStore } from './ai/DescriptionStore'
 import { disposeEmbedder, getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
 import { EmbeddingStore } from './ai/EmbeddingStore'
+import { LocalDescriber } from './ai/LocalDescriber'
+import { OllamaClient } from './ai/OllamaClient'
 import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
@@ -24,6 +28,7 @@ let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
 let embeddingIndexer: EmbeddingIndexer
 let embeddingStore: EmbeddingStore
+let descriptionIndexer: DescriptionIndexer
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
 /** Builds a tagger with a fresh client so a changed API key takes effect immediately. */
@@ -62,6 +67,7 @@ const autoTagQueue = new AutoTagQueue({
  */
 export function shutdownServices(): void {
   embeddingIndexer?.stop()
+  descriptionIndexer?.stop()
   autoTagQueue.cancelAll()
   disposeEmbedder()
 }
@@ -98,16 +104,38 @@ export async function initializeServices() {
       if (!win.isDestroyed()) win.webContents.send('ai:index-progress', p)
     }
   })
+  const localAiEnabled = () => settingsManager.getAll().localAiEnabled
+  const ollama = new OllamaClient()
+  descriptionIndexer = new DescriptionIndexer({
+    describer: new LocalDescriber({ ollama }),
+    ollama,
+    store: new DescriptionStore(),
+    organizer: gifOrganizer,
+    enabled: localAiEnabled
+  })
+  descriptionIndexer.onProgress((p) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('ai:describe-progress', p)
+    }
+  })
+
   gifOrganizer.setChangeListener((e) => {
     if (e.kind === 'added') {
       embeddingIndexer.enqueue(e.key)
+      descriptionIndexer.enqueue(e.key)
       autoTagQueue.enqueue(e.key)
-    } else embeddingIndexer.remove(e.key)
+    } else if (e.kind === 'updated') {
+      descriptionIndexer.enqueue(e.key)
+    } else {
+      embeddingIndexer.remove(e.key)
+      descriptionIndexer.remove(e.key) // also deletes the stored vector
+    }
   })
 
   await gifOrganizer.backfillMissingDimensions()
 
   if (semanticEnabled()) embeddingIndexer.backfill()
+  if (localAiEnabled()) descriptionIndexer.backfill()
 
   log.info('Services initialized')
 }
@@ -369,6 +397,7 @@ export function registerIpcHandlers() {
 
     const wasSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
     const wasTaggingEnabled = settingsManager.getAll().aiTaggingEnabled
+    const wasLocalAiEnabled = settingsManager.getAll().localAiEnabled
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
@@ -376,6 +405,9 @@ export function registerIpcHandlers() {
     if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
     if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
+    const isLocalAiEnabled = settingsManager.getAll().localAiEnabled
+    if (!wasLocalAiEnabled && isLocalAiEnabled) descriptionIndexer.backfill()
+    if (wasLocalAiEnabled && !isLocalAiEnabled) descriptionIndexer.stop()
 
     return settingsManager.getAll()
   })

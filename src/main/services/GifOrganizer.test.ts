@@ -255,6 +255,24 @@ describe.skipIf(!sqliteAvailable)('GifOrganizer', () => {
     })
   })
 
+  it('emits updated only when an update includes aiDescription', async () => {
+    const local = await gifOrganizer.addLocalGif({ fileName: 'a.gif', fileData: ONE_PIXEL_GIF })
+    const bookmark = await gifOrganizer.addBookmark({ url: 'https://example.com/a.gif' })
+    const events: unknown[] = []
+    gifOrganizer.setChangeListener((e) => events.push(e))
+
+    await gifOrganizer.updateLocalGif(local.id, { title: 'x', isFavorite: true })
+    await gifOrganizer.updateBookmark(bookmark.id, { tags: ['a'] })
+    expect(events).toEqual([])
+
+    await gifOrganizer.updateLocalGif(local.id, { aiDescription: 'a cat' })
+    await gifOrganizer.updateBookmark(bookmark.id, { aiDescription: null })
+    expect(events).toEqual([
+      { kind: 'updated', key: { id: local.id, type: 'local' } },
+      { kind: 'updated', key: { id: bookmark.id, type: 'bookmark' } }
+    ])
+  })
+
   it('deleteAllGifs clears both tables, assignments, and files on disk', async () => {
     const folder = await folderManager.createFolder({ name: 'F' })
     const local = await gifOrganizer.addLocalGif({

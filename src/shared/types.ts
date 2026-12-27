@@ -191,9 +191,11 @@ export interface AppSettings {
   semanticSearchEnabled: boolean
   /** Automatic AI tagging of new gifs (Task 6). */
   aiTaggingEnabled: boolean
+  /** Local GIF descriptions and description search via Ollama. */
+  localAiEnabled: boolean
 }
 
-/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
+/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress' (and 'ai:describe-progress' for descriptions). */
 export type IndexProgress = { done: number; total: number; running: boolean }
 
 /** A folder that a gif's embedding resembles, with cosine similarity to the folder centroid. */

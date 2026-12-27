@@ -52,7 +52,8 @@ interface BookmarkedGifRow {
   ai_description?: string | null
 }
 
-export type GifChangeEvent = { kind: 'added' | 'deleted'; key: GifKey }
+/** 'updated' is emitted only when an update touches `aiDescription`. */
+export type GifChangeEvent = { kind: 'added' | 'updated' | 'deleted'; key: GifKey }
 
 export class GifOrganizer {
   private db = getDatabaseManager()
@@ -73,7 +74,7 @@ export class GifOrganizer {
     }
   }
 
-  /** Lets other layers (e.g. the AI indexer) react to adds/deletes without GifOrganizer importing them. */
+  /** Lets other layers (e.g. the AI indexer) react to adds/deletes/description edits without GifOrganizer importing them. */
   setChangeListener(cb: ((e: GifChangeEvent) => void) | null): void {
     this.changeListener = cb
   }
@@ -218,6 +219,9 @@ export class GifOrganizer {
     values.push(id)
 
     this.db.run(`UPDATE local_gifs SET ${setClauses.join(', ')} WHERE id = ?`, values)
+    if (updates.aiDescription !== undefined) {
+      this.emitChange({ kind: 'updated', key: { id, type: 'local' } })
+    }
   }
 
   async deleteLocalGif(id: string): Promise<void> {
@@ -317,6 +321,9 @@ export class GifOrganizer {
     values.push(id)
 
     this.db.run(`UPDATE bookmarked_gifs SET ${setClauses.join(', ')} WHERE id = ?`, values)
+    if (updates.aiDescription !== undefined) {
+      this.emitChange({ kind: 'updated', key: { id, type: 'bookmark' } })
+    }
   }
 
   /**

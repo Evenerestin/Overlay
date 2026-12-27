@@ -52,8 +52,12 @@ export class LocalDescriber {
       .catch((error: unknown) => {
         if (options.signal?.aborted) throw error
         log.warn('Ollama description request failed:', error)
-        throw new Error(
-          'Nie udało się wygenerować opisu. Sprawdź, czy Ollama działa i ma pobrany model.'
+        // The cause lets DescriptionIndexer tell "Ollama is down" from a bad answer.
+        throw Object.assign(
+          new Error(
+            'Nie udało się wygenerować opisu. Sprawdź, czy Ollama działa i ma pobrany model.'
+          ),
+          { cause: error }
         )
       })
 
