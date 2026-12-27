@@ -1,7 +1,6 @@
+import type { OllamaStatus } from '../../shared/types'
 import log from '../logger'
 import { OLLAMA_BASE_URL, OLLAMA_EMBED_MODEL, OLLAMA_VISION_MODEL } from './constants'
-
-export type OllamaStatus = { running: boolean; visionModel: boolean; embedModel: boolean }
 
 const STATUS_TIMEOUT_MS = 1500
 /** Vision generation on CPU is slow, and the first call also loads the model. */

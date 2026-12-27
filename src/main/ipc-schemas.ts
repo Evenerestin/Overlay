@@ -107,5 +107,8 @@ export const ipcSchemas = {
   'ai:apply-tags': z.tuple([
     z.object({ id: z.string(), type: gifType }),
     z.object({ tags: z.array(z.string().max(100)).max(50), description: z.string().max(2000) })
-  ])
+  ]),
+  'ai:ollama-status': z.tuple([]),
+  'ai:describe-status': z.tuple([]),
+  'ai:suggest-tags-local': z.tuple([z.object({ id: z.string(), type: gifType })])
 } satisfies Record<IpcChannel, z.ZodTuple>

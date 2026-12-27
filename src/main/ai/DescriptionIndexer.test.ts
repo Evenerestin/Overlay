@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { GifItem, GifKey, IndexProgress } from '../../shared/types'
+import type { GifItem, GifKey, IndexProgress, OllamaStatus } from '../../shared/types'
 import type { GifOrganizer } from '../services/GifOrganizer'
 import { OLLAMA_EMBED_MODEL } from './constants'
 import { DescriptionIndexer } from './DescriptionIndexer'
 import { type DescriptionStore, hashDescription } from './DescriptionStore'
 import type { LocalDescriber } from './LocalDescriber'
-import type { OllamaClient, OllamaStatus } from './OllamaClient'
+import type { OllamaClient } from './OllamaClient'
 
 const READY: OllamaStatus = { running: true, visionModel: true, embedModel: true }
 const keyA: GifKey = { id: 'a', type: 'local' }

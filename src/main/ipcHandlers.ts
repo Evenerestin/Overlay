@@ -30,6 +30,8 @@ let gifOrganizer: GifOrganizer
 let embeddingIndexer: EmbeddingIndexer
 let embeddingStore: EmbeddingStore
 let descriptionIndexer: DescriptionIndexer
+let ollama: OllamaClient
+let localDescriber: LocalDescriber
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
 /** Builds a tagger with a fresh client so a changed API key takes effect immediately. */
@@ -89,7 +91,8 @@ export async function initializeServices() {
   const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
   embeddingStore = new EmbeddingStore()
   const localAiEnabled = () => settingsManager.getAll().localAiEnabled
-  const ollama = new OllamaClient()
+  ollama = new OllamaClient()
+  localDescriber = new LocalDescriber({ ollama })
   const descriptionStore = new DescriptionStore()
   enhancedSearch = new EnhancedSearch(gifOrganizer, {
     store: embeddingStore,
@@ -114,7 +117,7 @@ export async function initializeServices() {
     }
   })
   descriptionIndexer = new DescriptionIndexer({
-    describer: new LocalDescriber({ ollama }),
+    describer: localDescriber,
     ollama,
     store: descriptionStore,
     organizer: gifOrganizer,
@@ -431,6 +434,15 @@ export function registerIpcHandlers() {
   handle('ai:apply-tags', async (key, suggestion) => {
     // Re-read the gif so we merge into its current tags, not a stale renderer copy.
     await new AutoTagger({ organizer: gifOrganizer }).apply(findGif(key), suggestion)
+  })
+
+  handle('ai:ollama-status', async () => ollama.status())
+
+  handle('ai:describe-status', async () => descriptionIndexer.getProgress())
+
+  handle('ai:suggest-tags-local', async (key) => {
+    if (!settingsManager.getAll().localAiEnabled) throw new Error('Lokalne AI jest wyłączone.')
+    return localDescriber.suggest(findGif(key))
   })
 
   handle('ai:index-status', async () => {

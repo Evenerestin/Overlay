@@ -198,6 +198,9 @@ export interface AppSettings {
 /** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress' (and 'ai:describe-progress' for descriptions). */
 export type IndexProgress = { done: number; total: number; running: boolean }
 
+/** Availability of the local Ollama server and the two models it needs. */
+export type OllamaStatus = { running: boolean; visionModel: boolean; embedModel: boolean }
+
 /** A folder that a gif's embedding resembles, with cosine similarity to the folder centroid. */
 export type FolderSuggestion = { folderId: string; score: number }
 

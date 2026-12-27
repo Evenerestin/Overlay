@@ -11,6 +11,7 @@ import {
   GifType,
   IndexProgress,
   LocalGif,
+  OllamaStatus,
   SearchOptions,
   SearchResult,
   SendResult,
@@ -95,6 +96,9 @@ export interface IpcChannels {
   'ai:has-api-key': { args: []; result: boolean }
   'ai:suggest-tags': { args: [GifKey]; result: TagSuggestion }
   'ai:apply-tags': { args: [GifKey, TagSuggestion]; result: void }
+  'ai:ollama-status': { args: []; result: OllamaStatus }
+  'ai:describe-status': { args: []; result: IndexProgress }
+  'ai:suggest-tags-local': { args: [GifKey]; result: TagSuggestion }
 }
 
 export type IpcChannel = keyof IpcChannels
