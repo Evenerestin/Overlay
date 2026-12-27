@@ -12,6 +12,7 @@ import {
 import { modals } from '@mantine/modals'
 import { useEffect, useState } from 'react'
 import { AppSettings } from '../../../shared/types'
+import { AiSettingsSection } from '../components/AiSettingsSection'
 import { SectionLabel } from '../components/SectionLabel'
 
 interface SettingsProps {
@@ -149,6 +150,12 @@ export function Settings({ opened, onClose, onDataCleared }: SettingsProps): Rea
             description="Simulates Ctrl+V into whatever window was focused before you opened the overlay. Windows only, and won't work if that app is running as administrator."
             checked={settings.autoPasteEnabled}
             onChange={(e) => applyUpdate({ autoPasteEnabled: e.currentTarget.checked })}
+          />
+
+          <AiSettingsSection
+            settings={settings}
+            applyUpdate={applyUpdate}
+            onMutated={onDataCleared}
           />
 
           <Stack gap="xs">

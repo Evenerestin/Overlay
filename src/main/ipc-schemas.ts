@@ -11,6 +11,16 @@ const folderOptionsShape = {
   position: z.number().optional()
 }
 
+/** Only http(s) URLs: bookmarks are fetched by the main process (see ai/netGuard.ts). */
+const httpUrl = z.string().refine((value) => {
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}, 'Must be an http(s) URL')
+
 export const ipcSchemas = {
   'get-folder-tree': z.tuple([]),
   'create-folder': z.tuple([z.object({ ...folderOptionsShape, name: z.string().min(1) })]),
@@ -30,11 +40,11 @@ export const ipcSchemas = {
   ]),
   'add-bookmark': z.tuple([
     z.object({
-      url: z.string().min(1),
+      url: httpUrl,
       title: z.string().optional(),
       folderId: z.string().nullable().optional(),
       tags: z.array(z.string()).optional(),
-      thumbnailUrl: z.string().nullable().optional(),
+      thumbnailUrl: httpUrl.nullable().optional(),
       source: z.string()
     })
   ]),
@@ -76,11 +86,25 @@ export const ipcSchemas = {
       theme: z.enum(['light', 'dark', 'auto']).optional(),
       hotkey: z.string().min(1).optional(),
       downloadDir: z.string().nullable().optional(),
-      autoPasteEnabled: z.boolean().optional()
+      autoPasteEnabled: z.boolean().optional(),
+      semanticSearchEnabled: z.boolean().optional(),
+      aiTaggingEnabled: z.boolean().optional()
     })
   ]),
   'choose-directory': z.tuple([]),
   'open-in-explorer': z.tuple([z.string()]),
   'delete-all-gifs': z.tuple([]),
-  'get-main-window-maximized': z.tuple([])
+  'get-main-window-maximized': z.tuple([]),
+  'ai:index-status': z.tuple([]),
+  'ai:reindex': z.tuple([]),
+  'ai:find-duplicates': z.tuple([]),
+  'ai:suggest-folders': z.tuple([z.object({ id: z.string(), type: gifType })]),
+  'ai:cluster-unsorted': z.tuple([]),
+  'ai:set-api-key': z.tuple([z.string().max(500).nullable()]),
+  'ai:has-api-key': z.tuple([]),
+  'ai:suggest-tags': z.tuple([z.object({ id: z.string(), type: gifType })]),
+  'ai:apply-tags': z.tuple([
+    z.object({ id: z.string(), type: gifType }),
+    z.object({ tags: z.array(z.string().max(100)).max(50), description: z.string().max(2000) })
+  ])
 } satisfies Record<IpcChannel, z.ZodTuple>

@@ -4,13 +4,17 @@ import {
   CreateFolderOptions,
   DatabaseStats,
   Folder,
+  FolderSuggestion,
   FolderTreeNode,
   GifItem,
+  GifKey,
   GifType,
+  IndexProgress,
   LocalGif,
   SearchOptions,
   SearchResult,
   SendResult,
+  TagSuggestion,
   UpdateFolderOptions
 } from './types'
 
@@ -82,6 +86,15 @@ export interface IpcChannels {
   'open-in-explorer': { args: [string]; result: void }
   'delete-all-gifs': { args: []; result: void }
   'get-main-window-maximized': { args: []; result: boolean }
+  'ai:index-status': { args: []; result: IndexProgress }
+  'ai:reindex': { args: []; result: void }
+  'ai:find-duplicates': { args: []; result: GifKey[][] }
+  'ai:suggest-folders': { args: [GifKey]; result: FolderSuggestion[] }
+  'ai:cluster-unsorted': { args: []; result: GifKey[][] }
+  'ai:set-api-key': { args: [string | null]; result: void }
+  'ai:has-api-key': { args: []; result: boolean }
+  'ai:suggest-tags': { args: [GifKey]; result: TagSuggestion }
+  'ai:apply-tags': { args: [GifKey, TagSuggestion]; result: void }
 }
 
 export type IpcChannel = keyof IpcChannels

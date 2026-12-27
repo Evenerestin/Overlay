@@ -3,7 +3,7 @@ import { app } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import sharp from 'sharp'
-import { BookmarkedGif, GifItem, GifType, LocalGif } from '../../shared/types'
+import { BookmarkedGif, GifItem, GifKey, GifType, LocalGif } from '../../shared/types'
 import { getDatabaseManager, SqlBindValue } from '../database/Database'
 import log from '../logger'
 
@@ -11,6 +11,10 @@ import log from '../logger'
 // processing completes, which causes EBUSY on unlink shortly after add on
 // Windows (e.g. deleting a gif right after it was imported).
 sharp.cache(false)
+
+// Stored files get a server-chosen name (`${uuid}${ext}`); only the extension
+// comes from user input, so restrict it to known image types.
+const ALLOWED_GIF_EXTENSIONS = new Set(['.gif', '.webp', '.png', '.jpg', '.jpeg'])
 
 interface LocalGifRow {
   id: string
@@ -29,6 +33,7 @@ interface LocalGifRow {
   last_used: string | null
   is_favorite: number
   notes: string | null
+  ai_description?: string | null
 }
 
 interface BookmarkedGifRow {
@@ -44,10 +49,14 @@ interface BookmarkedGifRow {
   last_used: string | null
   is_favorite: number
   notes: string | null
+  ai_description?: string | null
 }
+
+export type GifChangeEvent = { kind: 'added' | 'deleted'; key: GifKey }
 
 export class GifOrganizer {
   private db = getDatabaseManager()
+  private changeListener: ((e: GifChangeEvent) => void) | null = null
   private gifsDir: string
   private thumbnailsDir: string
 
@@ -64,6 +73,19 @@ export class GifOrganizer {
     }
   }
 
+  /** Lets other layers (e.g. the AI indexer) react to adds/deletes without GifOrganizer importing them. */
+  setChangeListener(cb: ((e: GifChangeEvent) => void) | null): void {
+    this.changeListener = cb
+  }
+
+  private emitChange(e: GifChangeEvent): void {
+    try {
+      this.changeListener?.(e)
+    } catch (err) {
+      log.error('GIF change listener failed:', err)
+    }
+  }
+
   async addLocalGif(options: {
     fileName: string
     fileData: Buffer
@@ -75,7 +97,8 @@ export class GifOrganizer {
     const id = randomUUID()
     const now = new Date().toISOString()
 
-    const ext = path.extname(options.fileName) || '.gif'
+    const rawExt = path.extname(options.fileName).toLowerCase()
+    const ext = ALLOWED_GIF_EXTENSIONS.has(rawExt) ? rawExt : '.gif'
     const newFilePath = path.join(this.gifsDir, `${id}${ext}`)
     fs.writeFileSync(newFilePath, options.fileData)
 
@@ -130,6 +153,7 @@ export class GifOrganizer {
       await this.assignToFolder(id, options.folderId, 'local')
     }
 
+    this.emitChange({ kind: 'added', key: { id, type: 'local' } })
     return this.getLocalGif(id)!
   }
 
@@ -183,6 +207,10 @@ export class GifOrganizer {
       setClauses.push('notes = ?')
       values.push(updates.notes)
     }
+    if (updates.aiDescription !== undefined) {
+      setClauses.push('ai_description = ?')
+      values.push(updates.aiDescription)
+    }
 
     if (setClauses.length === 0) return
 
@@ -211,6 +239,7 @@ export class GifOrganizer {
 
       this.db.run('DELETE FROM local_gifs WHERE id = ?', [id])
     })
+    this.emitChange({ kind: 'deleted', key: { id, type: 'local' } })
   }
 
   async addBookmark(options: {
@@ -244,6 +273,7 @@ export class GifOrganizer {
       await this.assignToFolder(id, options.folderId, 'bookmark')
     }
 
+    this.emitChange({ kind: 'added', key: { id, type: 'bookmark' } })
     return this.getBookmark(id)!
   }
 
@@ -276,6 +306,10 @@ export class GifOrganizer {
     if (updates.notes !== undefined) {
       setClauses.push('notes = ?')
       values.push(updates.notes)
+    }
+    if (updates.aiDescription !== undefined) {
+      setClauses.push('ai_description = ?')
+      values.push(updates.aiDescription)
     }
 
     if (setClauses.length === 0) return
@@ -356,6 +390,7 @@ export class GifOrganizer {
 
       this.db.run('DELETE FROM bookmarked_gifs WHERE id = ?', [id])
     })
+    this.emitChange({ kind: 'deleted', key: { id, type: 'bookmark' } })
   }
 
   async assignToFolder(gifId: string, folderId: string, gifType: GifType): Promise<void> {
@@ -513,10 +548,12 @@ export class GifOrganizer {
 
   async deleteAllGifs(): Promise<void> {
     const allLocal = this.getAllLocalGifs()
+    const allKeys: GifKey[] = this.getAllGifs().map((g) => ({ id: g.id, type: g.type }))
 
     this.db.run('DELETE FROM gif_folder_assignments')
     this.db.run('DELETE FROM local_gifs')
     this.db.run('DELETE FROM bookmarked_gifs')
+    for (const key of allKeys) this.emitChange({ kind: 'deleted', key })
 
     for (const gif of allLocal) {
       try {
@@ -554,7 +591,8 @@ export class GifOrganizer {
       timesUsed: row.times_used,
       lastUsed: row.last_used ? new Date(row.last_used) : null,
       isFavorite: Boolean(row.is_favorite),
-      notes: row.notes
+      notes: row.notes,
+      aiDescription: row.ai_description ?? null
     }
   }
 
@@ -572,7 +610,8 @@ export class GifOrganizer {
       timesUsed: row.times_used,
       lastUsed: row.last_used ? new Date(row.last_used) : null,
       isFavorite: Boolean(row.is_favorite),
-      notes: row.notes
+      notes: row.notes,
+      aiDescription: row.ai_description ?? null
     }
   }
 }

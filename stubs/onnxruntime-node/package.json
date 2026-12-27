@@ -1,0 +1,6 @@
+{
+  "name": "onnxruntime-node",
+  "version": "0.0.0-stub",
+  "description": "Empty stub: Overlay runs ONNX via onnxruntime-web (wasm); see src/main/ai/embedderWorker.ts",
+  "main": "index.js"
+}

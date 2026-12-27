@@ -31,6 +31,11 @@ export const SYSTEM_FOLDERS = {
 
 export type GifType = 'local' | 'bookmark'
 
+export interface GifKey {
+  id: string
+  type: GifType
+}
+
 export interface BaseGifItem {
   id: string
   title: string | null
@@ -42,6 +47,7 @@ export interface BaseGifItem {
   lastUsed: Date | null
   isFavorite: boolean
   notes: string | null
+  aiDescription: string | null
 }
 
 export interface LocalGif extends BaseGifItem {
@@ -181,7 +187,17 @@ export interface AppSettings {
   hotkey: string
   downloadDir: string | null
   autoPasteEnabled: boolean
+  /** CLIP-based hybrid search; enabling it downloads the model (~150 MB) and indexes the library. */
+  semanticSearchEnabled: boolean
+  /** Automatic AI tagging of new gifs (Task 6). */
+  aiTaggingEnabled: boolean
 }
+
+/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
+export type IndexProgress = { done: number; total: number; running: boolean }
+
+/** A folder that a gif's embedding resembles, with cosine similarity to the folder centroid. */
+export type FolderSuggestion = { folderId: string; score: number }
 
 export interface AppState {
   currentFolder: string | null
@@ -218,4 +234,9 @@ export interface FolderExport {
   structure: FolderTreeNode[]
   exportedAt: Date
   version: string
+}
+
+export interface TagSuggestion {
+  tags: string[]
+  description: string
 }

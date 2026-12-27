@@ -21,7 +21,8 @@ import {
   getSettingsManager,
   initializeServices,
   registerIpcHandlers,
-  setMainWindowGetter
+  setMainWindowGetter,
+  shutdownServices
 } from './ipcHandlers'
 import log from './logger'
 import {
@@ -181,6 +182,10 @@ function createOverlayWindow(): Promise<void> {
   overlayWindow.setIgnoreMouseEvents(false)
 
   overlayWindow.on('blur', () => {
+    // Windows can emit a second `blur` for a window that is already hidden
+    // (seen in logs as two "Auto-hiding on blur" lines per open/close) —
+    // nothing to do in that case.
+    if (!overlayWindow?.isVisible()) return
     const sinceShow = Date.now() - lastOverlayShowAt
     if (
       overlayWindow &&
@@ -409,6 +414,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  shutdownServices() // stop AI work before the DB it writes to is closed
   closeDatabase()
   globalShortcut.unregisterAll()
   stopPowerShellHost()

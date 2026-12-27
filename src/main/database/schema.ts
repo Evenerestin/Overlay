@@ -61,6 +61,19 @@ CREATE TABLE IF NOT EXISTS gif_folder_assignments (
   FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
 );
 
+-- AI embeddings (one row per gif; model recorded so a model change forces re-embed)
+CREATE TABLE IF NOT EXISTS gif_embeddings (
+  gif_id TEXT NOT NULL,
+  gif_type TEXT NOT NULL CHECK(gif_type IN ('local','bookmark')),
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB,
+  status TEXT NOT NULL CHECK(status IN ('ok','failed')),
+  error TEXT,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (gif_id, gif_type)
+);
+
 -- Application settings
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -125,3 +138,18 @@ export const CLEANUP_LEGACY_DATA_SQL = `
 DROP TABLE IF EXISTS smart_folders;
 DELETE FROM gif_folder_assignments WHERE folder_id IN ('favorites', 'recent', 'unorganized');
 `
+
+// Additive column migrations, applied at startup only when the column is
+// missing (checked via PRAGMA table_info), since SQLite has no
+// "ADD COLUMN IF NOT EXISTS".
+export interface ColumnMigration {
+  table: string
+  column: string
+  /** Column definition after the name, e.g. "TEXT". */
+  ddl: string
+}
+
+export const COLUMN_MIGRATIONS: ColumnMigration[] = [
+  { table: 'local_gifs', column: 'ai_description', ddl: 'TEXT' },
+  { table: 'bookmarked_gifs', column: 'ai_description', ddl: 'TEXT' }
+]

@@ -29,11 +29,13 @@
     "release:linux": "electron-vite build && electron-builder --linux --publish always"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource-variable/manrope": "^5.2.8",
+    "@huggingface/transformers": "4.3.2",
     "@mantine/core": "^8.3.18",
     "@mantine/dropzone": "^8.3.18",
     "@mantine/form": "^8.3.18",
@@ -45,6 +47,8 @@
     "electron-store": "^8.2.0",
     "electron-updater": "^6.3.9",
     "fuse.js": "^7.0.0",
+    "onnxruntime-common": "1.31.0-dev.20260911-2a43ec07e",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "react-dnd": "^16.0.1",
     "react-dnd-html5-backend": "^16.0.1",
     "sharp": "^0.34.5",
@@ -61,10 +65,14 @@
     "electron": "^39.3.0",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
+    "onnxruntime-node": "file:stubs/onnxruntime-node",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "typescript": "^5.9.3",
     "vite": "^7.2.6",
     "vitest": "^4.1.10"
+  },
+  "overrides": {
+    "onnxruntime-node": "$onnxruntime-node"
   }
 }

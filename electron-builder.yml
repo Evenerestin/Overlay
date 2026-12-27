@@ -13,6 +13,10 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.e2e.json}'
+  # The native ONNX binding is never loaded (the embedder worker swaps in
+  # onnxruntime-web); package.json overrides it with an empty stub anyway.
+  - '!node_modules/onnxruntime-node/**'
+  - '!stubs/**'
 asarUnpack:
   - resources/**
 win:

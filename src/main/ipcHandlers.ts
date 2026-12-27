@@ -1,6 +1,15 @@
+import Anthropic from '@anthropic-ai/sdk'
 import { BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
 import { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
-import { BookmarkedGif, LocalGif } from '../shared/types'
+import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from '../shared/types'
+import { AutoTagger } from './ai/AutoTagger'
+import { AutoTagQueue } from './ai/AutoTagQueue'
+import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
+import { MODEL_ID } from './ai/constants'
+import { disposeEmbedder, getEmbedder } from './ai/Embedder'
+import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
+import { EmbeddingStore } from './ai/EmbeddingStore'
+import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
 import { ipcSchemas } from './ipc-schemas'
@@ -13,8 +22,50 @@ import { SettingsManager } from './services/SettingsManager'
 
 let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
+let embeddingIndexer: EmbeddingIndexer
+let embeddingStore: EmbeddingStore
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
+/** Builds a tagger with a fresh client so a changed API key takes effect immediately. */
+function getAutoTagger(): AutoTagger {
+  const apiKey = getApiKey()
+  if (!apiKey) throw new Error('Brak klucza API Anthropic — dodaj go w Ustawieniach → AI.')
+  return new AutoTagger({ client: new Anthropic({ apiKey }).messages, organizer: gifOrganizer })
+}
+
+function findGif(key: GifKey): LocalGif | BookmarkedGif {
+  const gif =
+    key.type === 'local' ? gifOrganizer.getLocalGif(key.id) : gifOrganizer.getBookmark(key.id)
+  if (!gif) throw new Error('GIF nie istnieje.')
+  return gif
+}
+
+// Sequential auto-tag queue, separate from the embedding indexer so an API
+// failure (or slowness) never affects indexing or the add itself. Consent is
+// re-checked per job, and the queue is cancelled when tagging is turned off
+// or the key is removed.
+const autoTagQueue = new AutoTagQueue({
+  isAllowed: () => settingsManager.getAll().aiTaggingEnabled && hasApiKey(),
+  run: async (key, signal) => {
+    const gif = findGif(key)
+    const tagger = getAutoTagger()
+    const suggestion = await tagger.suggest(gif, { signal })
+    if (signal.aborted) return
+    await tagger.apply(findGif(key), suggestion)
+  },
+  onError: (key, error) => log.warn('Auto-tagging failed for', key, error)
+})
+
+/**
+ * Stops AI background work before the database closes on quit. Safe when the
+ * services were never initialized; disposes the embedder only if it exists.
+ */
+export function shutdownServices(): void {
+  embeddingIndexer?.stop()
+  autoTagQueue.cancelAll()
+  disposeEmbedder()
+}
+
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
 /** Lets index.ts (which owns the actual BrowserWindow instance) supply it here without a circular import — same pattern as setOverlayWindowGetter in pasteAutomation.ts. */
@@ -27,10 +78,36 @@ export async function initializeServices() {
 
   folderManager = new FolderManager()
   gifOrganizer = new GifOrganizer()
-  enhancedSearch = new EnhancedSearch(gifOrganizer)
   settingsManager = new SettingsManager()
+  const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
+  embeddingStore = new EmbeddingStore()
+  enhancedSearch = new EnhancedSearch(gifOrganizer, {
+    store: embeddingStore,
+    embedder: getEmbedder(),
+    enabled: semanticEnabled
+  })
+
+  embeddingIndexer = new EmbeddingIndexer({
+    embedder: getEmbedder(),
+    store: embeddingStore,
+    organizer: gifOrganizer,
+    enabled: semanticEnabled
+  })
+  embeddingIndexer.onProgress((p) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('ai:index-progress', p)
+    }
+  })
+  gifOrganizer.setChangeListener((e) => {
+    if (e.kind === 'added') {
+      embeddingIndexer.enqueue(e.key)
+      autoTagQueue.enqueue(e.key)
+    } else embeddingIndexer.remove(e.key)
+  })
 
   await gifOrganizer.backfillMissingDimensions()
+
+  if (semanticEnabled()) embeddingIndexer.backfill()
 
   log.info('Services initialized')
 }
@@ -290,11 +367,96 @@ export function registerIpcHandlers() {
       }
     }
 
+    const wasSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
+    const wasTaggingEnabled = settingsManager.getAll().aiTaggingEnabled
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
+    const isSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
+    if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
+    if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
+    if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
 
     return settingsManager.getAll()
+  })
+
+  handle('ai:set-api-key', async (key) => {
+    setApiKey(key)
+    if (!hasApiKey()) autoTagQueue.cancelAll()
+  })
+
+  handle('ai:has-api-key', async () => hasApiKey())
+
+  handle('ai:suggest-tags', async (key) => getAutoTagger().suggest(findGif(key)))
+
+  handle('ai:apply-tags', async (key, suggestion) => {
+    // Re-read the gif so we merge into its current tags, not a stale renderer copy.
+    await new AutoTagger({ organizer: gifOrganizer }).apply(findGif(key), suggestion)
+  })
+
+  handle('ai:index-status', async () => {
+    return embeddingIndexer.getProgress()
+  })
+
+  handle('ai:reindex', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) {
+      throw new Error('Wyszukiwanie semantyczne jest wyłączone.')
+    }
+    embeddingIndexer.backfill()
+  })
+
+  handle('ai:find-duplicates', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    return findDuplicates(embeddingStore.getAllVectors(MODEL_ID))
+  })
+
+  handle('ai:suggest-folders', async (key) => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    const target = embeddingStore.getVector(key, MODEL_ID)
+    if (!target) return []
+
+    const vectors = new Map<string, Float32Array>()
+    for (const v of embeddingStore.getAllVectors(MODEL_ID)) {
+      vectors.set(`${v.key.type}:${v.key.id}`, v.vector)
+    }
+    const alreadyIn = new Set(gifOrganizer.getGifFolders(key.id, key.type))
+    const systemIds = new Set<string>(Object.values(SYSTEM_FOLDERS).map((f) => f.id))
+
+    const folderIds: string[] = []
+    const walk = (nodes: FolderTreeNode[]) => {
+      for (const node of nodes) {
+        const id = node.folder.id
+        if (!systemIds.has(id) && !alreadyIn.has(id)) folderIds.push(id)
+        walk(node.children)
+      }
+    }
+    walk(folderManager.getFolderTree())
+
+    const folders = folderIds.map((folderId) => ({
+      folderId,
+      members: gifOrganizer
+        .getGifsInFolder(folderId)
+        .filter((g) => !(g.id === key.id && g.type === key.type))
+        .map((g) => vectors.get(`${g.type}:${g.id}`))
+        .filter((v): v is Float32Array => v !== undefined)
+    }))
+    return suggestFolders(target, folders)
+  })
+
+  handle('ai:cluster-unsorted', async () => {
+    if (!settingsManager.getAll().semanticSearchEnabled) return []
+    const vectors = new Map<string, Float32Array>()
+    for (const v of embeddingStore.getAllVectors(MODEL_ID)) {
+      vectors.set(`${v.key.type}:${v.key.id}`, v.vector)
+    }
+    // getUnorganizedGifs is newest-first; clustering seeds from the oldest.
+    const unsorted = gifOrganizer.getUnorganizedGifs().reverse()
+    const vs: { key: GifKey; vector: Float32Array }[] = []
+    for (const g of unsorted) {
+      const vector = vectors.get(`${g.type}:${g.id}`)
+      if (vector) vs.push({ key: { id: g.id, type: g.type }, vector })
+    }
+    return clusterVectors(vs)
   })
 
   handle('choose-directory', async () => {

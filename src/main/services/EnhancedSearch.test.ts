@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalGif } from '../../shared/types'
 import { hasNodeSqlite } from '../../test/nodeSqlite'
 import type * as DatabaseModule from '../database/Database'
@@ -37,7 +37,8 @@ function makeLocalGif(overrides: Partial<LocalGif> = {}): LocalGif {
     timesUsed: overrides.timesUsed ?? 0,
     lastUsed: null,
     isFavorite: overrides.isFavorite ?? false,
-    notes: overrides.notes ?? null
+    notes: overrides.notes ?? null,
+    aiDescription: overrides.aiDescription ?? null
   }
 }
 
@@ -108,6 +109,124 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (pure filtering/sorting logic)
     const result = await makeSearch().search({ query: '' })
     const catFacet = result.facets?.tags.find((t) => t.tag === 'cat')
     expect(catFacet?.count).toBe(2)
+  })
+})
+
+describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () => {
+  let EnhancedSearch: typeof EnhancedSearchClass
+
+  beforeAll(async () => {
+    ;({ EnhancedSearch } = await import('./EnhancedSearch'))
+  })
+
+  // 2-D unit vectors: query "happy" maps to [1, 0]; dot product == cosine.
+  const vec = (x: number, y: number) => new Float32Array([x, y])
+  const fixtures = [
+    makeLocalGif({ id: 'joy', title: 'Party Time', tags: [], folderId: 'f1' }),
+    makeLocalGif({ id: 'joy2', title: 'Smiling Kid', tags: [], folderId: 'f2' }),
+    makeLocalGif({ id: 'cat', title: 'Cat Dancing', tags: ['cat'] }),
+    makeLocalGif({ id: 'meh', title: 'Rainy Window', tags: [] })
+  ]
+  const vectors: Record<string, Float32Array> = {
+    joy: vec(0.6, 0.8), // sem 0.6 -> above threshold
+    joy2: vec(0.6, 0.8),
+    meh: vec(0.1, 0.995) // sem 0.1 -> below threshold
+    // 'cat' has no embedding
+  }
+
+  function makeSearch(
+    opts: { enabled?: boolean; embedFails?: boolean; embedHangs?: boolean } = {}
+  ) {
+    const fakeOrganizer = {
+      getAllGifs: () => fixtures,
+      getGifsInFolder: (folderId: string) => fixtures.filter((g) => g.folderId === folderId)
+    } as unknown as GifOrganizerClass
+    const store = {
+      getAllVectors: () =>
+        Object.entries(vectors).map(([id, vector]) => ({ key: { id, type: 'local' }, vector }))
+    }
+    const embedder = {
+      modelId: 'test',
+      dim: 2,
+      embedImage: async () => vec(0, 0),
+      embedText: async (text: string) => {
+        if (opts.embedFails) throw new Error('model not downloaded')
+        if (opts.embedHangs) return new Promise<Float32Array>(() => undefined)
+        return text === 'happy' ? vec(1, 0) : vec(0, 1)
+      },
+      dispose: () => undefined
+    }
+    return new EnhancedSearch(fakeOrganizer, {
+      store: store as never,
+      embedder,
+      enabled: () => opts.enabled ?? true,
+      textEmbedTimeoutMs: 20
+    })
+  }
+
+  it('returns semantic-only match above threshold', async () => {
+    const result = await makeSearch().search({ query: 'happy' })
+    const ids = result.items.map((g) => g.id)
+    expect(ids).toContain('joy')
+    expect(ids).not.toContain('meh')
+  })
+
+  it('keeps fuzzy-only matches for gifs without embeddings', async () => {
+    const result = await makeSearch().search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toContain('cat')
+  })
+
+  it('semantic disabled falls back to fuzzy only', async () => {
+    const result = await makeSearch({ enabled: false }).search({ query: 'happy' })
+    expect(result.items).toEqual([])
+  })
+
+  it('falls back to fuzzy only when embedText throws', async () => {
+    const result = await makeSearch({ embedFails: true }).search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toEqual(['cat'])
+  })
+
+  it('falls back to fuzzy only when embedText never resolves (timeout)', async () => {
+    const result = await makeSearch({ embedHangs: true }).search({ query: 'Cat' })
+    expect(result.items.map((g) => g.id)).toEqual(['cat'])
+  })
+
+  it('coalesces text embeddings: one in flight, identical query reused, latest query wins', async () => {
+    const fakeOrganizer = { getAllGifs: () => fixtures } as unknown as GifOrganizerClass
+    const resolvers: (() => void)[] = []
+    const calls: string[] = []
+    const embedder = {
+      modelId: 'test',
+      dim: 2,
+      embedImage: async () => vec(0, 0),
+      embedText: (text: string) => {
+        calls.push(text)
+        return new Promise<Float32Array>((res) => {
+          resolvers.push(() => res(text === 'happy' ? vec(1, 0) : vec(0, 1)))
+        })
+      },
+      dispose: () => undefined
+    }
+    const search = new EnhancedSearch(fakeOrganizer, {
+      store: { getAllVectors: () => [] } as never,
+      embedder,
+      enabled: () => true,
+      textEmbedTimeoutMs: 5
+    })
+    // Each search times out (5 ms) while the worker call stays pending.
+    await search.search({ query: 'h' })
+    await search.search({ query: 'h' })
+    await search.search({ query: 'ha' })
+    await search.search({ query: 'happy' })
+    expect(calls).toEqual(['h'])
+    resolvers[0]()
+    await vi.waitFor(() => expect(calls).toEqual(['h', 'happy']))
+    resolvers[1]()
+  })
+
+  it('respects folder filter for semantic matches', async () => {
+    const result = await makeSearch().search({ query: 'happy', folders: ['f2'] })
+    expect(result.items.map((g) => g.id)).toEqual(['joy2'])
   })
 })
 

@@ -45,7 +45,7 @@ This sandbox generally cannot launch a real Electron GUI process, and native mod
 ### IPC: single source of truth pattern
 
 `src/shared/ipc-contract.ts` defines `IpcChannels`, one entry per channel mapping to `{ args: [...], result: T }`. Everything else is generated/typed against it:
-- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
+- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls,ai}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
 - `src/main/ipcHandlers.ts` registers every handler through a generic `handle<C>(channel, fn)` helper that (1) validates raw args against `src/main/ipc-schemas.ts`'s zod schema for that channel, (2) calls `fn`, (3) catches any error into `{ ok: false, error }` instead of letting it reject the IPC promise with a raw stack trace.
 - Both processes' `windows` run with `sandbox: true`. When adding a new IPC channel: add the entry to `IpcChannels`, add a zod schema in `ipc-schemas.ts`, add the handler in `ipcHandlers.ts`, add the wrapper method in `preload/index.ts`. All four must stay in sync — nothing enforces it automatically except type errors.
 - The `overlay.toggle`/`overlay.close` and `windowControls.minimize`/`toggleMaximize`/`close` channels are fire-and-forget `ipcRenderer.send`, not `invoke` — they don't go through the `IpcResult` wrapper.
@@ -81,6 +81,24 @@ This is a tray-resident utility, not a normal window-close-to-quit app:
 ### Renderer
 
 Mantine-based (`@mantine/core`, `@mantine/dropzone`, `@mantine/form`). `App.tsx` routes between the Dashboard view and the Overlay view based on hash (`#overlay`) — both are separate `BrowserWindow`s loading the same bundle with different `additionalArguments: ['--window-type=...']`. Key components: `Sidebar` (folder tree), `GifGrid`, `DetailsPanel`, `Header`, `Settings` (modal). Functions passed into `useEffect` dependency arrays must be wrapped in `useCallback` — Biome's `useExhaustiveDependencies` autofix will otherwise suggest adding an unstable function reference to a deps array, which causes infinite re-render loops (this has happened before; if Biome flags a missing dependency, wrap the function, don't just silence the rule). `main.tsx` wraps `<App />` in `ErrorBoundary` (`components/ErrorBoundary.tsx`), which logs render errors via `electron-log/renderer` — that forwards over IPC to the same main-process log file as everything else (see Logging below).
+
+### AI subsystem (`src/main/ai/`)
+
+Two independent, **opt-in** features (both default off in `AppSettings`): `semanticSearchEnabled` (local CLIP embeddings) and `aiTaggingEnabled` (Claude auto-tagging). The `ai` namespace on `window.api` / `ai:*` channels exposes them; progress goes out via the `ai:index-progress` event.
+
+**Semantic search (local, no native modules)**
+- Inference runs in an Electron `utilityProcess` (`embedderWorker.ts`, driven by `Embedder.ts`) so CPU-heavy ONNX work never blocks the main process, using `onnxruntime-web` (WASM) because native modules can't be built here. `@huggingface/transformers`' Node build unconditionally `require()`s `onnxruntime-node`, so two things stub it: `package.json` `overrides` points `onnxruntime-node` at the empty `stubs/onnxruntime-node` package (so the native binding is never installed), and the worker patches `Module._load` to hand `onnxruntime-web` to that require. Keep both; either alone breaks (install fails, or load fails). Use `device: 'cpu'` — transformers' Node path rejects `'wasm'`.
+- Model is `Xenova/clip-vit-base-patch32` at the pinned commit `MODEL_REVISION` (`constants.ts`) so downloads can't change underneath us. It is downloaded to `userData/models` on first enable, not bundled.
+- `Embedder` uses a `load` handshake with a 15-minute timeout (covers the first-run download) versus a 60 s timeout per image/text request — don't unify them.
+- Vectors live in the `gif_embeddings` table (one row per GIF). `EmbeddingStore.pruneOrphans` runs at backfill to drop rows for deleted GIFs. `EmbeddingIndexer` is gated by an `enabled` callback (enqueue/backfill no-op when off) and `stop()` is called on disable, which also invalidates in-flight work via a generation counter.
+- `EnhancedSearch` embeds the query with a 1500 ms timeout (`TEXT_EMBED_TIMEOUT_MS`); on timeout or error it falls back to fuzzy-only results, so search never hangs on a cold worker.
+- Duplicate/folder-suggestion/cluster thresholds are constants in `vectorInsights.ts` — tune them there.
+- Bookmark images are fetched through `pinnedFetch` + `netGuard` (`frames.ts`): only global-unicast addresses are allowed, the resolved address is pinned at connect time (defeats DNS rebinding), responses are capped at 25 MiB, and redirects are followed manually (max 3) so each hop is re-validated. This is SSRF protection — **don't loosen any of it**.
+
+**Auto-tagging (Anthropic API)**
+- `AutoTagger.ts` sends 3 frames to `AUTO_TAG_MODEL` (`claude-opus-5-5`) using structured outputs (`output_config.format` via `zodOutputFormat`) with `effort: 'low'`. Don't switch to forced `tool_choice` — it returns a 400 on this model. No server-side fallbacks (model/retry) exist yet.
+- The API key is stored only via `safeStorage` (`apiKeyStore.ts`), never plaintext, and never sent to the renderer — the renderer can only `setApiKey` and ask `hasApiKey`.
+- `AutoTagQueue` runs jobs sequentially; `cancelAll()` on opt-out drops queued and in-flight jobs.
 
 ### Logging
 

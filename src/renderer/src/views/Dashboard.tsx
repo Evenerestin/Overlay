@@ -2,6 +2,7 @@ import {
   ActionIcon,
   Badge,
   Box,
+  Button,
   Flex,
   Group,
   Select,
@@ -10,11 +11,12 @@ import {
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { IconGridPattern, IconLayoutSidebarRight, IconList, IconX } from '@tabler/icons-react'
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { GifItem } from '../../../shared/types'
 import { DetailsPanel } from '../components/DetailsPanel'
 import { GifGrid } from '../components/GifGrid'
 import Header from '../components/Header'
+import { InsightsPanel } from '../components/InsightsPanel'
 import { Sidebar } from '../components/Sidebar'
 import { TagManager } from '../components/TagManager'
 import { TitleBar } from '../components/TitleBar'
@@ -42,6 +44,18 @@ export default function Dashboard(): React.JSX.Element {
   const [refreshToken, setRefreshToken] = useState(0)
   const [tagFilter, setTagFilter] = useState<string | null>(null)
   const [showTagManager, setShowTagManager] = useState(false)
+
+  const [semanticEnabled, setSemanticEnabled] = useState(false)
+  const [showClusters, setShowClusters] = useState(false)
+
+  useEffect(() => {
+    // Re-read when Settings closes, since that's where the toggle lives.
+    if (showSettings) return
+    window.api.system
+      .getSettings()
+      .then((s) => setSemanticEnabled(s.semanticSearchEnabled))
+      .catch(() => undefined)
+  }, [showSettings])
 
   const handleGifClick = (gif: GifItem) => {
     setSelectedGifs([gif.id])
@@ -131,6 +145,12 @@ export default function Dashboard(): React.JSX.Element {
                 </Badge>
               )}
 
+              {semanticEnabled && currentFolderId === 'unorganized' && (
+                <Button size="xs" variant="light" onClick={() => setShowClusters(true)}>
+                  Pogrupuj
+                </Button>
+              )}
+
               <Group gap="xs">
                 <Text size="sm" c="dimmed">
                   Sort:
@@ -188,6 +208,13 @@ export default function Dashboard(): React.JSX.Element {
           />
         )}
       </Flex>
+
+      <InsightsPanel
+        opened={showClusters}
+        onClose={() => setShowClusters(false)}
+        mode="clusters"
+        onMutated={() => setRefreshToken((t) => t + 1)}
+      />
 
       <TagManager
         opened={showTagManager}

@@ -5,6 +5,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 // file (see src/main/logger.ts).
 import 'electron-log/preload'
 import type { IpcChannel, IpcChannels, IpcResult } from '../shared/ipc-contract'
+import type { IndexProgress } from '../shared/types'
 
 async function call<C extends IpcChannel>(
   channel: C,
@@ -71,6 +72,28 @@ const api = {
       call('update-settings', updates),
     chooseDirectory: () => call('choose-directory'),
     openInExplorer: (filePath: string) => call('open-in-explorer', filePath)
+  },
+  ai: {
+    getIndexStatus: () => call('ai:index-status'),
+    reindex: () => call('ai:reindex'),
+    findDuplicates: () => call('ai:find-duplicates'),
+    suggestFolders: (key: IpcChannels['ai:suggest-folders']['args'][0]) =>
+      call('ai:suggest-folders', key),
+    clusterUnsorted: () => call('ai:cluster-unsorted'),
+    setApiKey: (key: string | null) => call('ai:set-api-key', key),
+    hasApiKey: () => call('ai:has-api-key'),
+    suggestTags: (key: IpcChannels['ai:suggest-tags']['args'][0]) => call('ai:suggest-tags', key),
+    applyTags: (
+      key: IpcChannels['ai:apply-tags']['args'][0],
+      suggestion: IpcChannels['ai:apply-tags']['args'][1]
+    ) => call('ai:apply-tags', key, suggestion),
+    onIndexProgress: (callback: (progress: IndexProgress) => void) => {
+      const listener = (_event: unknown, progress: IndexProgress) => callback(progress)
+      ipcRenderer.on('ai:index-progress', listener)
+      return (): void => {
+        ipcRenderer.removeListener('ai:index-progress', listener)
+      }
+    }
   },
   overlay: {
     toggle: () => ipcRenderer.send('toggle-overlay'),

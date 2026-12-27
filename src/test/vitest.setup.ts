@@ -14,6 +14,11 @@ vi.mock('electron', () => ({
     },
     isPackaged: false
   },
+  safeStorage: {
+    isEncryptionAvailable: vi.fn(() => true),
+    encryptString: (s: string) => Buffer.from(`enc:${Buffer.from(s).toString('hex')}`),
+    decryptString: (b: Buffer) => Buffer.from(b.toString().slice(4), 'hex').toString()
+  },
   session: {},
   ipcMain: { handle: vi.fn(), on: vi.fn() },
   BrowserWindow: class {}
