@@ -4,6 +4,8 @@ import path from 'path'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LocalGif } from '../../shared/types'
 import { hasNodeSqlite } from '../../test/nodeSqlite'
+import { OllamaClient } from '../ai/OllamaClient'
+import { ollamaQueryEmbedder } from '../ai/queryEmbedder'
 import type * as DatabaseModule from '../database/Database'
 import type { EnhancedSearch as EnhancedSearchClass } from './EnhancedSearch'
 import type { GifOrganizer as GifOrganizerClass } from './GifOrganizer'
@@ -346,6 +348,39 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (RRF fusion with descriptions)
     expect(embedText).toHaveBeenCalledTimes(1)
     expect(embedQuery).toHaveBeenCalledTimes(1)
     expect(await pending).toEqual(['text'])
+  })
+
+  it('stops waiting at 1500 ms without aborting a cold description request', async () => {
+    const signals: AbortSignal[] = []
+    let finishLoading: () => void = () => undefined
+    const fetchStub = ((_url: unknown, init: RequestInit) => {
+      const signal = init.signal as AbortSignal
+      signals.push(signal)
+      return new Promise<Response>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        finishLoading = () => resolve(new Response(JSON.stringify({ embeddings: [[1, 0]] })))
+      })
+    }) as typeof fetch
+    const search = new EnhancedSearch(organizer, {
+      store: { getAllVectors: () => [] },
+      embedder: {} as never,
+      enabled: () => false,
+      description: {
+        embedQuery: ollamaQueryEmbedder(new OllamaClient({ fetch: fetchStub })),
+        getVectors: () => entries({ desc: vec(1, 0) }),
+        enabled: () => true
+      }
+    })
+
+    expect(await ids(search)).toEqual(['text'])
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(signals[0]?.aborted).toBe(false)
+
+    // The next search joins the request still in flight instead of piling up another.
+    const next = ids(search)
+    expect(signals).toHaveLength(1)
+    finishLoading()
+    expect(await next).toEqual(['text', 'desc'])
   })
 
   it('keeps the fuzzy order when there are no semantic sources', async () => {

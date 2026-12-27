@@ -13,14 +13,16 @@ const FALLBACK_LOG_INTERVAL_MS = 60_000
 /** EmbeddingGemma's required query prefix. */
 const OLLAMA_QUERY_PREFIX = 'task: search result | query: '
 
-/** Embeds a search query with the local Ollama text model. */
+/**
+ * Embeds a search query with the local Ollama text model. The request keeps the
+ * client's default (long) timeout: QueryEmbedder stops the search waiting, but
+ * aborting the request would cancel a cold model load before it finishes.
+ */
 export function ollamaQueryEmbedder(
   ollama: Pick<OllamaClient, 'embed'>
 ): (query: string) => Promise<Float32Array> {
   return async (query) => {
-    const [vector] = await ollama.embed(OLLAMA_EMBED_MODEL, [OLLAMA_QUERY_PREFIX + query], {
-      timeoutMs: TEXT_EMBED_TIMEOUT_MS
-    })
+    const [vector] = await ollama.embed(OLLAMA_EMBED_MODEL, [OLLAMA_QUERY_PREFIX + query])
     return vector as Float32Array
   }
 }
