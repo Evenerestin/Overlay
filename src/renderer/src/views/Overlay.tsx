@@ -52,6 +52,9 @@ export default function Overlay(): React.JSX.Element {
   // that a freshly-shown transparent window would otherwise flash.
   const [entered, setEntered] = useState(false)
   const [tab, setTab] = useState<'local' | 'remote'>('local')
+  // Once opened, the provider tab stays mounted (hidden) until the overlay hides,
+  // so switching back to it does not spend another request on the same results.
+  const [remoteOpened, setRemoteOpened] = useState(false)
   // null until read, so the provider tab never shows a stale provider's name.
   const [provider, setProvider] = useState<GifProviderId | null>(null)
 
@@ -73,6 +76,7 @@ export default function Overlay(): React.JSX.Element {
       } else {
         // Reset on hide rather than on show, so the old tab never flashes.
         setTab('local')
+        setRemoteOpened(false)
         setProvider(null)
       }
     })
@@ -199,7 +203,11 @@ export default function Overlay(): React.JSX.Element {
               <Tabs
                 style={{ flex: 1 }}
                 value={tab}
-                onChange={(value) => setTab(value === 'remote' ? 'remote' : 'local')}
+                onChange={(value) => {
+                  const next = value === 'remote' ? 'remote' : 'local'
+                  if (next === 'remote') setRemoteOpened(true)
+                  setTab(next)
+                }}
               >
                 <Tabs.List>
                   <Tabs.Tab value="local">Moje GIF-y</Tabs.Tab>
@@ -212,9 +220,19 @@ export default function Overlay(): React.JSX.Element {
             </Flex>
           </Paper>
 
-          {tab === 'remote' && provider ? (
-            <RemoteGifBrowser key={provider} provider={provider} maxWidth={CONTENT_MAX_WIDTH} />
-          ) : (
+          {provider && remoteOpened && (
+            <Box
+              style={{
+                display: tab === 'remote' ? 'flex' : 'none',
+                flexDirection: 'column',
+                flex: 1,
+                minHeight: 0
+              }}
+            >
+              <RemoteGifBrowser key={provider} provider={provider} maxWidth={CONTENT_MAX_WIDTH} />
+            </Box>
+          )}
+          {tab === 'remote' && provider ? null : (
             <>
               <Paper
                 p="md"

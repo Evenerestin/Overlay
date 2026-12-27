@@ -30,31 +30,43 @@ export function RemoteGifBrowser({ provider, maxWidth }: RemoteGifBrowserProps):
   const [next, setNext] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [missingKey, setMissingKey] = useState(false)
   // Only the response to the latest request (or query change) is applied.
   const requestRef = useRef(0)
   const sendingRef = useRef(false)
   const search = query.trim()
 
-  const load = useCallback(async (q: string, cursor: string | null): Promise<void> => {
-    const request = ++requestRef.current
-    setLoading(true)
-    setError(null)
-    try {
-      const page = q
-        ? await window.api.remote.search(q, cursor)
-        : await window.api.remote.trending(cursor)
-      if (request !== requestRef.current) return
-      setItems((current) => (cursor === null ? page.items : [...current, ...page.items]))
-      setNext(page.next)
-    } catch (err) {
-      if (request !== requestRef.current) return
-      // A failed "load more" keeps what is already shown and can be retried.
-      if (cursor === null) setItems([])
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (request === requestRef.current) setLoading(false)
-    }
-  }, [])
+  const load = useCallback(
+    async (q: string, cursor: string | null): Promise<void> => {
+      const request = ++requestRef.current
+      setLoading(true)
+      setError(null)
+      setMissingKey(false)
+      try {
+        const page = q
+          ? await window.api.remote.search(q, cursor)
+          : await window.api.remote.trending(cursor)
+        if (request !== requestRef.current) return
+        setItems((current) => (cursor === null ? page.items : [...current, ...page.items]))
+        setNext(page.next)
+      } catch (err) {
+        if (request !== requestRef.current) return
+        // A failed "load more" keeps what is already shown and can be retried.
+        if (cursor === null) setItems([])
+        setError(err instanceof Error ? err.message : String(err))
+        // Ask main rather than matching the error text, which may change.
+        window.api.remote
+          .hasKey(provider)
+          .then((has) => {
+            if (request === requestRef.current) setMissingKey(!has)
+          })
+          .catch((e) => console.error('Failed to check API key:', e))
+      } finally {
+        if (request === requestRef.current) setLoading(false)
+      }
+    },
+    [provider]
+  )
 
   useEffect(() => {
     requestRef.current++
@@ -98,7 +110,7 @@ export function RemoteGifBrowser({ provider, maxWidth }: RemoteGifBrowserProps):
           <TextInput
             size="lg"
             styles={overlayGlassInputStyles}
-            placeholder={provider === 'klipy' ? 'Search KLIPY' : 'Szukaj w GIPHY'}
+            placeholder={provider === 'klipy' ? 'Search KLIPY' : 'Search GIPHY'}
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             maxLength={50}
@@ -157,7 +169,7 @@ export function RemoteGifBrowser({ provider, maxWidth }: RemoteGifBrowserProps):
           {error && (
             <Stack gap={4} align="center">
               <Text c="red">{error}</Text>
-              {error.startsWith('Brak klucza API') && (
+              {missingKey && (
                 <Text size="sm" c="dimmed">
                   Przejdź do Ustawień w głównym oknie aplikacji.
                 </Text>
