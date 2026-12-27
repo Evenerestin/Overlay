@@ -6,6 +6,7 @@ import {
   type GifProvider,
   type GifProviderOptions,
   hasAllowedMedia,
+  isAllowedMediaUrl,
   normalizeQuery,
   requestJson
 } from './GifProvider'
@@ -40,6 +41,7 @@ function toRemoteGif(raw: unknown): RemoteGif[] {
   const parsed = itemSchema.safeParse(raw)
   if (!parsed.success) return []
   const { id, title, images } = parsed.data
+  const original = images.original?.url
   const gif: RemoteGif = {
     provider: 'giphy',
     id,
@@ -47,7 +49,7 @@ function toRemoteGif(raw: unknown): RemoteGif[] {
     previewUrl: images.fixed_width.url,
     previewWidth: images.fixed_width.width,
     previewHeight: images.fixed_width.height,
-    url: images.original?.url ?? images.fixed_width.url
+    url: original && isAllowedMediaUrl('giphy', original) ? original : images.fixed_width.url
   }
   return hasAllowedMedia(gif) ? [gif] : []
 }

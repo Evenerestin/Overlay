@@ -87,13 +87,27 @@ describe('GiphyProvider mapping', () => {
     expect(items[0]).toMatchObject({ title: '', url: 'https://media.giphy.com/media/b.gif' })
   })
 
+  it.each([
+    '',
+    'not a url',
+    'https://evil.com/b.gif'
+  ])('falls back to fixed_width.url when original.url is %j', async (originalUrl) => {
+    const bare = {
+      id: 'b',
+      images: { original: { url: originalUrl }, fixed_width: rendition('b', '200', '100') }
+    }
+    const { provider } = setup(page([bare]))
+    const { items } = await provider.trending(null)
+    expect(items.map((i) => i.url)).toEqual(['https://media.giphy.com/media/b.gif'])
+  })
+
   it('skips malformed and foreign-host items', async () => {
     const noPreview = { id: 'x', images: { original: rendition('x', '1', '1') } }
     const foreign = {
       id: 'y',
       images: {
         original: { url: 'https://evil.com/y.gif' },
-        fixed_width: rendition('y', '1', '1')
+        fixed_width: { url: 'https://evil.com/y-fw.gif', width: '1', height: '1' }
       }
     }
     const badDims = { id: 'z', images: { fixed_width: rendition('z', '', 'abc') } }
