@@ -244,3 +244,20 @@ export interface TagSuggestion {
   tags: string[]
   description: string
 }
+
+/** A GIF from a remote provider. Shown and sent only — never stored (provider terms). */
+export interface RemoteGif {
+  provider: GifProviderId
+  id: string
+  title: string
+  previewUrl: string
+  previewWidth: number
+  previewHeight: number
+  url: string
+}
+
+export interface RemoteGifPage {
+  items: RemoteGif[]
+  /** Cursor for the following page, or null when there are no more results. */
+  next: string | null
+}
