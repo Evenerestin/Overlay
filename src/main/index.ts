@@ -22,7 +22,8 @@ import {
   initializeServices,
   registerIpcHandlers,
   setMainWindowGetter,
-  shutdownServices
+  shutdownServices,
+  warmUpSearch
 } from './ipcHandlers'
 import log from './logger'
 import {
@@ -200,6 +201,12 @@ function createOverlayWindow(): Promise<void> {
     }
   })
 
+  // backgroundThrottling: false (above) keeps the page 'visible' while hidden,
+  // so the renderer can't detect a re-show on its own.
+  const { webContents } = overlayWindow
+  overlayWindow.on('show', () => webContents.send('overlay-visibility', true))
+  overlayWindow.on('hide', () => webContents.send('overlay-visibility', false))
+
   overlayWindow.on('focus', () => {
     suppressOverlayAutoHide = false
   })
@@ -249,6 +256,8 @@ async function toggleOverlay(): Promise<void> {
       // own window is what gets captured instead of whatever was focused
       // beforehand — see captureForegroundWindow()'s doc comment.
       await captureForegroundWindow()
+      // The worker may have been idle for a while; get the model ready before typing.
+      warmUpSearch()
       lastOverlayShowAt = Date.now()
       overlayWindow.show()
       overlayWindow.focus()

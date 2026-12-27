@@ -25,27 +25,38 @@ export interface SemanticDeps {
 
 type StoredVector = { key: GifKey; vector: Float32Array }
 
-/** Raw CLIP cosine at/above which a gif counts as a semantic match. */
-const SEM_MATCH_THRESHOLD = 0.22
+/**
+ * Raw CLIP cosine at/above which a gif can count as a semantic match. Text-to-image
+ * cosines are compressed (unrelated GIFs score about 0.21-0.24, real matches 0.26-0.31
+ * for ViT-B/32), so an absolute cut alone lets almost everything through.
+ */
+const SEM_MATCH_THRESHOLD = 0.25
+/** A CLIP match must also be within this much of the best CLIP score for the query. */
+const SEM_RELATIVE_MARGIN = 0.02
 /** Cosine between query and description vectors at/above which a gif matches. */
 export const DESC_MATCH_THRESHOLD = 0.35
 
-/** "type:id" keys of the candidates whose cosine reaches the threshold, best first. */
+/**
+ * "type:id" keys of the candidates whose cosine reaches the threshold and, when a
+ * margin is given, is within it of the best candidate's cosine; best first.
+ */
 function rankByCosine(
   query: Float32Array,
   stored: StoredVector[],
   threshold: number,
-  candidates: Map<string, GifItem>
+  candidates: Map<string, GifItem>,
+  margin = Number.POSITIVE_INFINITY
 ): string[] {
   const unitQuery = normalize(query)
-  return stored
+  const scored = stored
     .map(({ key, vector }) => ({
       id: `${key.type}:${key.id}`,
       cosine: dot(unitQuery, normalize(vector))
     }))
-    .filter((m) => m.cosine >= threshold && candidates.has(m.id))
+    .filter((m) => candidates.has(m.id))
     .sort((a, b) => b.cosine - a.cosine)
-    .map((m) => m.id)
+  const cutoff = Math.max(threshold, (scored[0]?.cosine ?? 0) - margin)
+  return scored.filter((m) => m.cosine >= cutoff).map((m) => m.id)
 }
 
 export class EnhancedSearch {
@@ -72,6 +83,17 @@ export class EnhancedSearch {
         textEmbedTimeoutMs
       )
     }
+  }
+
+  /**
+   * Starts the worker and loads the text model ahead of the first query, which would
+   * otherwise hit the timeout while the model loads and get fuzzy-only results.
+   */
+  warmUp(): void {
+    const sem = this.semantic
+    if (!sem) return
+    if (sem.enabled()) this.clipQuery?.warmUp()
+    if (sem.description?.enabled()) this.descriptionQuery?.warmUp()
   }
 
   async search(options: SearchOptions): Promise<SearchResult> {
@@ -185,7 +207,8 @@ export class EnhancedSearch {
         vector,
         sem.store.getAllVectors(sem.embedder.modelId),
         SEM_MATCH_THRESHOLD,
-        candidates
+        candidates,
+        SEM_RELATIVE_MARGIN
       )
     )
     return matches ?? []

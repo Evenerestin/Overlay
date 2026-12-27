@@ -45,7 +45,7 @@ This sandbox generally cannot launch a real Electron GUI process, and native mod
 ### IPC: single source of truth pattern
 
 `src/shared/ipc-contract.ts` defines `IpcChannels`, one entry per channel mapping to `{ args: [...], result: T }`. Everything else is generated/typed against it:
-- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls,ai}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
+- `src/preload/index.ts` exposes a curated `window.api.{folders,gifs,search,tags,system,overlay,windowControls,ai,remote}` surface — no generic `invoke(channel, ...)` passthrough is exposed to the renderer. Each method is a thin wrapper calling `ipcRenderer.invoke(channel, ...)` and unwraps the `IpcResult`.
 - `src/main/ipcHandlers.ts` registers every handler through a generic `handle<C>(channel, fn)` helper that (1) validates raw args against `src/main/ipc-schemas.ts`'s zod schema for that channel, (2) calls `fn`, (3) catches any error into `{ ok: false, error }` instead of letting it reject the IPC promise with a raw stack trace.
 - Both processes' `windows` run with `sandbox: true`. When adding a new IPC channel: add the entry to `IpcChannels`, add a zod schema in `ipc-schemas.ts`, add the handler in `ipcHandlers.ts`, add the wrapper method in `preload/index.ts`. All four must stay in sync — nothing enforces it automatically except type errors.
 - The `overlay.toggle`/`overlay.close` and `windowControls.minimize`/`toggleMaximize`/`close` channels are fire-and-forget `ipcRenderer.send`, not `invoke` — they don't go through the `IpcResult` wrapper.
@@ -107,8 +107,17 @@ Three independent, **opt-in** features (all default off in `AppSettings`): `sema
 - `LocalDescriber` asks for a JSON answer (`description` + `tags`) for 3 frames and validates it with zod. Descriptions are written in English.
 - Vectors live in `gif_text_embeddings` (`DescriptionStore.ts`), one row per GIF, keyed by `text_hash` (sha256 of the trimmed description). Editing a description changes the hash, so it re-embeds; `enqueue` drops the stale vector even while indexing is disabled.
 - `DescriptionIndexer` never overwrites a non-empty description. Timeouts and bad answers fail only that GIF (`markFailed` for embed errors; an empty description is retried on the next backfill). Only connection errors (`isConnectionError`) stop the queue.
-- `EnhancedSearch.hybridSearch` fuses three ranked lists (fuzzy, CLIP, description) with RRF. `RRF_K = 60` is in `rrf.ts`. Match thresholds are in `EnhancedSearch.ts`: `SEM_MATCH_THRESHOLD` (0.22, CLIP) and `DESC_MATCH_THRESHOLD` (0.35, descriptions). Tune them there.
+- `EnhancedSearch.hybridSearch` fuses three ranked lists (fuzzy, CLIP, description) with RRF. `RRF_K = 60` is in `rrf.ts`. Match thresholds are in `EnhancedSearch.ts`: `SEM_MATCH_THRESHOLD` (0.25, CLIP) plus `SEM_RELATIVE_MARGIN` (0.02: a CLIP match must be within it of the best CLIP score, since text-to-image cosines are compressed) and `DESC_MATCH_THRESHOLD` (0.35, descriptions). Tune them there. `EnhancedSearch.warmUp()` loads both query models at start, when either feature is turned on and when the overlay opens, so the first query does not time out.
 - Query embeds race `TEXT_EMBED_TIMEOUT_MS` (1500 ms, `queryEmbedder.ts`) and fall back to the other sources on timeout. The HTTP request itself keeps its own timeout, so a cold model load can finish in the background.
+
+### Remote GIF providers (`src/main/remote/`)
+
+- `GifProvider` interface (`search`/`trending` returning `RemoteGifPage`). `KlipyProvider` uses KLIPY's Tenor-compatible v2 API (`api.klipy.com/v2`); `GiphyProvider` uses GIPHY v1 (`api.giphy.com/v1`). Base URLs are fixed in `constants.ts`. A provider is built per call in `ipcHandlers.ts` `getGifProvider()` from settings `gifProvider` (default `klipy`) plus its key.
+- Keys are entered by the user and stored via `safeStorage` in `apiKeyStore.ts` (generic `setSecret`/`getSecret`/`hasSecret` by `SecretName`), never sent to the renderer (`remote:set-key` / `remote:has-key` only). The key goes in the query string only; never log URLs or put them in errors (`requestJson` logs provider + status only).
+- Provider terms — don't loosen: no storing, caching or proxying of media or URLs; no mixing providers in one grid; no client-side reordering or filtering of results; attribution: KLIPY search placeholder `Search KLIPY`, GIPHY `Powered By GIPHY`. Remote GIFs never enter the DB or the Dashboard; results are returned as they come.
+- Send (`remote:send`): `validateRemoteSend` checks the GIF's provider matches the active setting and `isAllowedMediaUrl` (https, provider domain or subdomain, no credentials/port, no whitespace/backslash) before the URL is copied. Copy + auto-paste goes through the same `copyAndAutoPaste` helper as `send-gif`.
+- CSP `img-src` in `src/renderer/index.html` adds `https://klipy.com https://*.klipy.com https://giphy.com https://*.giphy.com` (bare domain and subdomains, as `isAllowedMediaUrl` accepts) (alongside `'self' data: local-file:`). Keep these in sync with `MEDIA_DOMAINS` in `GifProvider.ts`.
+- Overlay show/hide: main sends `overlay-visibility` (`window.api.overlay.onVisibilityChange`) on the overlay's `show`/`hide`. This exists because `backgroundThrottling: false` keeps the page "visible" while hidden, so `visibilitychange` can't be relied on to detect a re-show.
 
 ### Logging
 

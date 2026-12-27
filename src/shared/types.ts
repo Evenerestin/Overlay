@@ -185,6 +185,8 @@ export interface SendResult {
   error?: string
 }
 
+export type GifProviderId = 'klipy' | 'giphy'
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'auto'
   hotkey: string
@@ -196,6 +198,8 @@ export interface AppSettings {
   aiTaggingEnabled: boolean
   /** Local GIF descriptions and description search via Ollama. */
   localAiEnabled: boolean
+  /** Remote GIF provider shown in the overlay; only one is active at a time. */
+  gifProvider: GifProviderId
 }
 
 /** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress' (and 'ai:describe-progress' for descriptions). */
@@ -247,4 +251,21 @@ export interface FolderExport {
 export interface TagSuggestion {
   tags: string[]
   description: string
+}
+
+/** A GIF from a remote provider. Shown and sent only — never stored (provider terms). */
+export interface RemoteGif {
+  provider: GifProviderId
+  id: string
+  title: string
+  previewUrl: string
+  previewWidth: number
+  previewHeight: number
+  url: string
+}
+
+export interface RemoteGifPage {
+  items: RemoteGif[]
+  /** Cursor for the following page, or null when there are no more results. */
+  next: string | null
 }

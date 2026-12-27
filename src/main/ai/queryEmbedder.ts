@@ -44,6 +44,15 @@ export class QueryEmbedder {
     private readonly timeoutMs: number = TEXT_EMBED_TIMEOUT_MS
   ) {}
 
+  /**
+   * Starts loading the model ahead of the first query, which would otherwise hit the
+   * timeout while it loads. Skipped while an embed is already running.
+   */
+  warmUp(): void {
+    if (this.inFlight) return
+    this.coalesced('a gif').catch((err) => log.debug(`${this.source} warm-up failed:`, err))
+  }
+
   /** Applies `use` to the query vector, or returns null if this source is unavailable. */
   async run<T>(query: string, use: (vector: Float32Array) => T): Promise<T | null> {
     try {

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { IpcChannel } from '../shared/ipc-contract'
 import { MAX_STORED_DESCRIPTION_LENGTH } from '../shared/types'
+import { MAX_ID_LENGTH, MAX_MEDIA_URL_LENGTH, MAX_TITLE_LENGTH } from './remote/constants'
 
 const gifType = z.enum(['local', 'bookmark'])
 
@@ -25,6 +26,22 @@ const httpUrl = z.string().refine((value) => {
 /** Other fields pass through to the services; a typed description is capped. */
 const gifUpdates = z.looseObject({
   aiDescription: z.string().max(MAX_STORED_DESCRIPTION_LENGTH).nullable().optional()
+})
+
+const gifProvider = z.enum(['klipy', 'giphy'])
+const remoteCursor = z.string().max(200).nullable()
+const mediaUrl = z.string().max(MAX_MEDIA_URL_LENGTH)
+const dimension = z.number().finite().nonnegative()
+
+/** Shape only: where `url` may point is checked in remote/validateRemoteSend.ts. */
+const remoteGif = z.object({
+  provider: gifProvider,
+  id: z.string().max(MAX_ID_LENGTH),
+  title: z.string().max(MAX_TITLE_LENGTH),
+  previewUrl: mediaUrl,
+  previewWidth: dimension,
+  previewHeight: dimension,
+  url: mediaUrl
 })
 
 export const ipcSchemas = {
@@ -95,7 +112,8 @@ export const ipcSchemas = {
       autoPasteEnabled: z.boolean().optional(),
       semanticSearchEnabled: z.boolean().optional(),
       aiTaggingEnabled: z.boolean().optional(),
-      localAiEnabled: z.boolean().optional()
+      localAiEnabled: z.boolean().optional(),
+      gifProvider: gifProvider.optional()
     })
   ]),
   'choose-directory': z.tuple([]),
@@ -119,5 +137,10 @@ export const ipcSchemas = {
   ]),
   'ai:ollama-status': z.tuple([]),
   'ai:describe-status': z.tuple([]),
-  'ai:suggest-tags-local': z.tuple([z.object({ id: z.string(), type: gifType })])
+  'ai:suggest-tags-local': z.tuple([z.object({ id: z.string(), type: gifType })]),
+  'remote:search': z.tuple([z.string().max(200), remoteCursor]),
+  'remote:trending': z.tuple([remoteCursor]),
+  'remote:send': z.tuple([remoteGif]),
+  'remote:set-key': z.tuple([gifProvider, z.string().max(500).nullable()]),
+  'remote:has-key': z.tuple([gifProvider])
 } satisfies Record<IpcChannel, z.ZodTuple>

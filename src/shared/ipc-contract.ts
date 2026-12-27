@@ -8,10 +8,13 @@ import {
   FolderTreeNode,
   GifItem,
   GifKey,
+  GifProviderId,
   GifType,
   IndexProgress,
   LocalGif,
   OllamaStatus,
+  RemoteGif,
+  RemoteGifPage,
   SearchOptions,
   SearchResult,
   SendResult,
@@ -99,6 +102,14 @@ export interface IpcChannels {
   'ai:ollama-status': { args: []; result: OllamaStatus }
   'ai:describe-status': { args: []; result: IndexProgress }
   'ai:suggest-tags-local': { args: [GifKey]; result: TagSuggestion }
+  'remote:search': { args: [string, string | null]; result: RemoteGifPage }
+  'remote:trending': { args: [string | null]; result: RemoteGifPage }
+  'remote:send': {
+    args: [RemoteGif]
+    result: { success: boolean; method: 'clipboard'; error?: string }
+  }
+  'remote:set-key': { args: [GifProviderId, string | null]; result: void }
+  'remote:has-key': { args: [GifProviderId]; result: boolean }
 }
 
 export type IpcChannel = keyof IpcChannels

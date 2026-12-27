@@ -226,6 +226,49 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (hybrid semantic search)', () 
     resolvers[1]()
   })
 
+  it('warmUp embeds once ahead of the first query, and only when enabled', async () => {
+    const calls: string[] = []
+    const make = (enabled: boolean) =>
+      new EnhancedSearch({ getAllGifs: () => fixtures } as unknown as GifOrganizerClass, {
+        store: { getAllVectors: () => [] } as never,
+        embedder: {
+          modelId: 'test',
+          dim: 2,
+          embedImage: async () => vec(0, 0),
+          embedText: (text: string) => {
+            calls.push(text)
+            return new Promise<Float32Array>(() => undefined)
+          },
+          dispose: () => undefined
+        },
+        enabled: () => enabled
+      })
+    make(false).warmUp()
+    expect(calls).toEqual([])
+    const search = make(true)
+    search.warmUp()
+    search.warmUp()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps only semantic matches close to the best one', async () => {
+    vectors.close = vec(0.59, 0.807) // 0.59: within the margin of joy's 0.6
+    vectors.far = vec(0.3, 0.954) // 0.3: above the absolute threshold, far below the best
+    fixtures.push(
+      makeLocalGif({ id: 'close', title: 'Zzz', tags: [] }),
+      makeLocalGif({ id: 'far', title: 'Qqq', tags: [] })
+    )
+    try {
+      const ids = (await makeSearch().search({ query: 'happy' })).items.map((g) => g.id)
+      expect(ids).toContain('close')
+      expect(ids).not.toContain('far')
+    } finally {
+      fixtures.splice(-2)
+      delete vectors.close
+      delete vectors.far
+    }
+  })
+
   it('respects folder filter for semantic matches', async () => {
     const result = await makeSearch().search({ query: 'happy', folders: ['f2'] })
     expect(result.items.map((g) => g.id)).toEqual(['joy2'])
@@ -269,7 +312,11 @@ describe.skipIf(!sqliteAvailable)('EnhancedSearch (RRF fusion with descriptions)
     // Deliberately not unit length, as Ollama vectors may not be.
     const embedQuery = vi.fn(opts.descQuery ?? (async () => vec(2, 0)))
     const search = new EnhancedSearch(organizer, {
-      store: { getAllVectors: () => entries({ clip: vec(0.9, 0.436), both: vec(0.5, 0.866) }) },
+      store: {
+        getAllVectors: () =>
+          // Realistic CLIP cosines (0.30 and 0.29): close enough to both count as matches.
+          entries({ clip: vec(0.3, 0.954), both: vec(0.29, 0.957) })
+      },
       embedder: {
         modelId: 'test',
         dim: 2,
