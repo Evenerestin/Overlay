@@ -21,10 +21,12 @@ interface Deps {
 const keyOf = (k: GifKey) => `${k.type}:${k.id}`
 const descriptionOf = (gif: GifItem) => gif.aiDescription?.trim() ?? ''
 
-/** Ollama could not be reached or did not answer in time, as opposed to a bad answer. */
+/**
+ * Ollama could not be reached, as opposed to a bad or slow answer. A timeout counts
+ * against the one GIF, so a GIF that always takes too long cannot block the rest.
+ */
 function isConnectionError(err: unknown): boolean {
   if (!(err instanceof Error)) return false
-  if (err.name === 'TimeoutError') return true
   // What fetch throws when the server is gone or drops the connection.
   return err instanceof TypeError && /fetch failed|terminated/.test(err.message)
 }

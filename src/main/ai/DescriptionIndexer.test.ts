@@ -271,9 +271,7 @@ describe('DescriptionIndexer', () => {
 
   it.each([
     ['describe connection error', null, () => wrapped(connectionError())],
-    ['describe timeout', null, () => wrapped(timeoutError())],
-    ['embed connection error', 'text', connectionError],
-    ['embed timeout', 'text', timeoutError]
+    ['embed connection error', 'text', connectionError]
   ])('stops draining on %s', async (_name, description, error) => {
     const t = setup([gif('a', 'local', description), gif('b', 'bookmark', description)])
     const failing = description ? t.embed : t.suggest
@@ -285,11 +283,22 @@ describe('DescriptionIndexer', () => {
     expect(t.indexer.getProgress()).toEqual({ done: 0, total: 0, running: false })
   })
 
-  it('a timeout while loading the image does not count as Ollama being down', async () => {
+  it('a describe timeout skips only that gif and leaves its description empty', async () => {
     const t = setup([gif('a'), gif('b', 'bookmark')])
-    t.suggest.mockRejectedValueOnce(timeoutError())
+    t.suggest.mockRejectedValueOnce(wrapped(timeoutError()))
     t.indexer.backfill()
     await t.indexer.idle()
+    expect(t.gifs[0].aiDescription).toBeNull()
+    expect(t.store.markFailed).not.toHaveBeenCalled()
+    expect(t.store.row(keyB)?.status).toBe('ok')
+  })
+
+  it('an embed timeout is recorded for that gif and the queue continues', async () => {
+    const t = setup([gif('a', 'local', 'one'), gif('b', 'bookmark', 'two')])
+    t.embed.mockRejectedValueOnce(timeoutError())
+    t.indexer.backfill()
+    await t.indexer.idle()
+    expect(t.store.row(keyA)?.status).toBe('failed')
     expect(t.store.row(keyB)?.status).toBe('ok')
   })
 
