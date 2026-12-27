@@ -63,7 +63,7 @@ export class LocalDescriber {
       throw new Error('Model zwrócił nieprawidłową odpowiedź (brak opisu lub tagów).')
     }
     return {
-      tags: normalizeTags(answer.data.tags, gif.tags),
+      tags: normalizeTags(answer.data.tags, []),
       description: answer.data.description.slice(0, MAX_DESCRIPTION_LENGTH)
     }
   }

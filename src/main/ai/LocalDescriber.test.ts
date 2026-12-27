@@ -60,14 +60,15 @@ describe('LocalDescriber.suggest', () => {
     }
   })
 
-  it('trims the description and normalizes tags against the existing ones', async () => {
+  it('trims the description and normalizes only the model tags', async () => {
     const { describer } = makeDescriber({
       description: '  A cat dances.  ',
-      tags: ['Dance ', 'CAT', 'dance', '']
+      tags: ['Dance ', 'HAPPY', 'dance', '']
     })
     expect(await describer.suggest(gif)).toEqual({
       description: 'A cat dances.',
-      tags: ['cat', 'dance']
+      // The GIF's own 'cat' tag is not a proposal; apply() does the merging.
+      tags: ['dance', 'happy']
     })
   })
 
