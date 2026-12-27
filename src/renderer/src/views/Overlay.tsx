@@ -31,6 +31,12 @@ const SYSTEM_FOLDER_IDS = new Set<string>(SYSTEM_FOLDER_CHIPS.map((folder) => fo
 // instead of filtering to any particular folder.
 const MOST_USED_ID = 'most-used'
 
+/**
+ * Shorter queries are not sent: image search needs whole words, so "c" or "ca" would
+ * empty the grid while the user is still typing. The full library stays shown instead.
+ */
+const MIN_QUERY_LENGTH = 3
+
 /** After this long hidden, the overlay opens with an empty search again. */
 const SEARCH_RESET_AFTER_MS = 5 * 60 * 1000
 
@@ -182,6 +188,7 @@ export default function Overlay(): React.JSX.Element {
   // Matches the GifGrid cap below, so the search bar's content lines up with
   // the grid's width instead of stretching across the full overlay window.
   const CONTENT_MAX_WIDTH = 1400
+  const gridQuery = searchQuery.trim().length < MIN_QUERY_LENGTH ? '' : searchQuery
 
   const glassPanelStyle = overlayGlassPanelStyle
   const glassInputStyles = overlayGlassInputStyles
@@ -333,10 +340,10 @@ export default function Overlay(): React.JSX.Element {
                 <Box style={{ maxWidth: CONTENT_MAX_WIDTH, height: '100%', margin: '0 auto' }}>
                   <GifGrid
                     folderId={folderId === MOST_USED_ID ? SYSTEM_FOLDERS.ALL.id : folderId}
-                    searchQuery={searchQuery}
+                    searchQuery={gridQuery}
                     // While searching, keep the search's best-match-first order.
                     sortBy={
-                      searchQuery.trim()
+                      gridQuery.trim()
                         ? 'relevance'
                         : folderId === MOST_USED_ID
                           ? 'usage'

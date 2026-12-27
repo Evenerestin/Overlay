@@ -278,15 +278,27 @@ export function GifGrid({
               <Text size="xl" fw={500}>
                 No GIFs found
               </Text>
-              <Text size="sm" c="dimmed">
-                Try adjusting your search or add some GIFs to your library
-              </Text>
-              <Button
-                style={{ pointerEvents: 'auto', position: 'relative', zIndex: 20 }}
-                onClick={handleOpenFilePicker}
-              >
-                Select files
-              </Button>
+              {searchQuery.trim() ? (
+                // Image search understands whole words; only text (tags, descriptions)
+                // matches word fragments.
+                <Text size="sm" c="dimmed" ta="center">
+                  Try a whole English word, e.g. <b>cat</b> or <b>heart</b>.
+                  <br />
+                  Add tags or descriptions to find GIFs by parts of words.
+                </Text>
+              ) : (
+                <>
+                  <Text size="sm" c="dimmed">
+                    Try adjusting your search or add some GIFs to your library
+                  </Text>
+                  <Button
+                    style={{ pointerEvents: 'auto', position: 'relative', zIndex: 20 }}
+                    onClick={handleOpenFilePicker}
+                  >
+                    Select files
+                  </Button>
+                </>
+              )}
               <input
                 type="file"
                 accept="image/gif"
