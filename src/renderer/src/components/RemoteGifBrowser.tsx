@@ -17,6 +17,9 @@ import { GifProviderId, RemoteGif } from '../../../shared/types'
 import { overlayGlassInputStyles, overlayGlassPanelStyle } from '../theme/glass'
 
 const SEARCH_DEBOUNCE_MS = 400
+// Matches GifGrid's column count and gap.
+const COLUMNS = [0, 1, 2, 3]
+const GRID_GAP = '24px'
 
 interface RemoteGifBrowserProps {
   /** Mount with `key={provider}` so results of two providers can never mix. */
@@ -129,40 +132,40 @@ export function RemoteGifBrowser({ provider, maxWidth }: RemoteGifBrowserProps):
 
       <Box style={{ flex: 1, overflow: 'auto', ...overlayGlassPanelStyle }}>
         <Stack gap="md" p="md" style={{ maxWidth, margin: '0 auto' }}>
-          <Box
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-              alignItems: 'start',
-              gap: 'var(--mantine-spacing-sm)'
-            }}
-          >
-            {items.map((gif, index) => (
-              <UnstyledButton
-                // Providers may repeat an id across pages; the list is append-only.
-                key={`${index}-${gif.id}`}
-                onClick={() => handleSend(gif)}
-                aria-label={gif.title || 'GIF'}
-                title={gif.title}
-              >
-                <img
-                  src={gif.previewUrl}
-                  alt={gif.title}
-                  loading="lazy"
-                  width={gif.previewWidth || undefined}
-                  height={gif.previewHeight || undefined}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    height: 'auto',
-                    aspectRatio:
-                      gif.previewWidth && gif.previewHeight
-                        ? `${gif.previewWidth} / ${gif.previewHeight}`
-                        : undefined,
-                    borderRadius: 'var(--mantine-radius-md)'
-                  }}
-                />
-              </UnstyledButton>
+          {/* Same layout as the local GifGrid: 4 columns, filled left to right in result order. */}
+          <Box style={{ display: 'flex', gap: GRID_GAP, alignItems: 'flex-start' }}>
+            {COLUMNS.map((column) => (
+              <Stack key={column} gap={GRID_GAP} style={{ flex: 1, minWidth: 0 }}>
+                {items.map((gif, index) =>
+                  index % COLUMNS.length !== column ? null : (
+                    <UnstyledButton
+                      // Providers may repeat an id across pages; the list is append-only.
+                      key={`${index}-${gif.id}`}
+                      onClick={() => handleSend(gif)}
+                      aria-label={gif.title || 'GIF'}
+                      title={gif.title}
+                    >
+                      <img
+                        src={gif.previewUrl}
+                        alt={gif.title}
+                        loading="lazy"
+                        width={gif.previewWidth || undefined}
+                        height={gif.previewHeight || undefined}
+                        style={{
+                          display: 'block',
+                          width: '100%',
+                          height: 'auto',
+                          aspectRatio:
+                            gif.previewWidth && gif.previewHeight
+                              ? `${gif.previewWidth} / ${gif.previewHeight}`
+                              : undefined,
+                          borderRadius: 'var(--mantine-radius-md)'
+                        }}
+                      />
+                    </UnstyledButton>
+                  )
+                )}
+              </Stack>
             ))}
           </Box>
 
