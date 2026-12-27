@@ -11,7 +11,7 @@ export const AUTO_TAG_MODEL = 'claude-opus-5-5'
 
 const MAX_NEW_TAGS = 8
 const MAX_TAG_LENGTH = 32
-const MAX_DESCRIPTION_LENGTH = 200
+export const MAX_DESCRIPTION_LENGTH = 200
 const FRAME_COUNT = 3
 
 const TagSchema = z.object({ tags: z.array(z.string()), description: z.string() })
