@@ -88,7 +88,8 @@ export const ipcSchemas = {
       downloadDir: z.string().nullable().optional(),
       autoPasteEnabled: z.boolean().optional(),
       semanticSearchEnabled: z.boolean().optional(),
-      aiTaggingEnabled: z.boolean().optional()
+      aiTaggingEnabled: z.boolean().optional(),
+      gifProvider: z.enum(['klipy', 'giphy']).optional()
     })
   ]),
   'choose-directory': z.tuple([]),

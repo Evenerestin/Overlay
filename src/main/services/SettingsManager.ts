@@ -7,7 +7,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   downloadDir: null,
   autoPasteEnabled: false,
   semanticSearchEnabled: false,
-  aiTaggingEnabled: false
+  aiTaggingEnabled: false,
+  gifProvider: 'klipy'
 }
 
 export class SettingsManager {
@@ -27,7 +28,8 @@ export class SettingsManager {
       downloadDir: this.store.get('downloadDir'),
       autoPasteEnabled: this.store.get('autoPasteEnabled'),
       semanticSearchEnabled: this.store.get('semanticSearchEnabled'),
-      aiTaggingEnabled: this.store.get('aiTaggingEnabled')
+      aiTaggingEnabled: this.store.get('aiTaggingEnabled'),
+      gifProvider: this.store.get('gifProvider')
     }
   }
 

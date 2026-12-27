@@ -182,6 +182,8 @@ export interface SendResult {
   error?: string
 }
 
+export type GifProviderId = 'klipy' | 'giphy'
+
 export interface AppSettings {
   theme: 'light' | 'dark' | 'auto'
   hotkey: string
@@ -191,6 +193,8 @@ export interface AppSettings {
   semanticSearchEnabled: boolean
   /** Automatic AI tagging of new gifs (Task 6). */
   aiTaggingEnabled: boolean
+  /** Remote GIF provider shown in the overlay; only one is active at a time. */
+  gifProvider: GifProviderId
 }
 
 /** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
