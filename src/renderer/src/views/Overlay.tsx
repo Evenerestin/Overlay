@@ -31,6 +31,9 @@ const SYSTEM_FOLDER_IDS = new Set<string>(SYSTEM_FOLDER_CHIPS.map((folder) => fo
 // instead of filtering to any particular folder.
 const MOST_USED_ID = 'most-used'
 
+/** After this long hidden, the overlay opens with an empty search again. */
+const SEARCH_RESET_AFTER_MS = 5 * 60 * 1000
+
 const OVERLAY_FOLDER_CHIPS = [
   ...SYSTEM_FOLDER_CHIPS.filter((folder) => folder.id !== SYSTEM_FOLDERS.UNORGANIZED.id),
   { id: MOST_USED_ID, name: 'Most Used' }
@@ -60,6 +63,7 @@ export default function Overlay(): React.JSX.Element {
 
   useEffect(() => {
     let visible = true
+    let hiddenAt: number | null = null
     const readProvider = (): void => {
       window.api.system
         .getSettings()
@@ -72,9 +76,14 @@ export default function Overlay(): React.JSX.Element {
     const unsubscribe = window.api.overlay.onVisibilityChange((shown) => {
       visible = shown
       if (shown) {
+        if (hiddenAt !== null && Date.now() - hiddenAt >= SEARCH_RESET_AFTER_MS) {
+          setSearchQuery('')
+        }
+        hiddenAt = null
         readProvider()
       } else {
         // Reset on hide rather than on show, so the old tab never flashes.
+        hiddenAt = Date.now()
         setTab('local')
         setRemoteOpened(false)
         setProvider(null)
@@ -325,7 +334,14 @@ export default function Overlay(): React.JSX.Element {
                   <GifGrid
                     folderId={folderId === MOST_USED_ID ? SYSTEM_FOLDERS.ALL.id : folderId}
                     searchQuery={searchQuery}
-                    sortBy={folderId === MOST_USED_ID ? 'usage' : 'recent'}
+                    // While searching, keep the search's best-match-first order.
+                    sortBy={
+                      searchQuery.trim()
+                        ? 'relevance'
+                        : folderId === MOST_USED_ID
+                          ? 'usage'
+                          : 'recent'
+                    }
                     viewMode="grid"
                     onGifClick={handleGifClick}
                     onGifDoubleClick={handleGifClick}
