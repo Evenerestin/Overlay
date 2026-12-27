@@ -37,6 +37,7 @@ import {
   GifItem,
   GifKey,
   GifType,
+  MAX_STORED_DESCRIPTION_LENGTH,
   TagSuggestion
 } from '../../../shared/types'
 import { getDashboardGlassPanelStyle } from '../theme/glass'
@@ -84,7 +85,8 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const [bulkBusy, setBulkBusy] = useState(false)
   const [suggestions, setSuggestions] = useState<{ folderId: string; name: string }[]>([])
   const [tagSuggestion, setTagSuggestion] = useState<TagSuggestion | null>(null)
-  const [tagSuggestBusy, setTagSuggestBusy] = useState(false)
+  // The gif a tag suggestion is running for, so another gif's button is not shown as busy.
+  const [tagSuggestBusyFor, setTagSuggestBusyFor] = useState<string | null>(null)
   const [descriptionDraft, setDescriptionDraft] = useState('')
   const [descriptionBusy, setDescriptionBusy] = useState(false)
   // A local suggestion can take minutes; this tells whether its gif is still shown.
@@ -369,13 +371,14 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const handleSaveDescription = async () => {
     setDescriptionBusy(true)
     try {
-      const update = { aiDescription: descriptionDraft.trim() || null }
+      // Empty (not null) marks a cleared description, which is then not regenerated.
+      const update = { aiDescription: descriptionDraft.trim() }
       if (gif.type === 'local') {
         await window.api.gifs.updateLocal(gif.id, update)
       } else {
         await window.api.gifs.updateBookmark(gif.id, update)
       }
-      setDescriptionDraft(update.aiDescription ?? '')
+      setDescriptionDraft(update.aiDescription)
       await loadGifDetails(gif.id)
       onMutated?.()
     } catch (error) {
@@ -390,7 +393,8 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   }
 
   const handleSuggestTags = async () => {
-    setTagSuggestBusy(true)
+    if (tagSuggestBusyFor === gif.id) return
+    setTagSuggestBusyFor(gif.id)
     try {
       const suggestion = await suggestTagsFor({ id: gif.id, type: gif.type })
       if (shownGifId.current === gif.id) setTagSuggestion(suggestion)
@@ -401,7 +405,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
         message: error instanceof Error ? error.message : String(error)
       })
     } finally {
-      setTagSuggestBusy(false)
+      setTagSuggestBusyFor((current) => (current === gif.id ? null : current))
     }
   }
 
@@ -548,7 +552,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
             variant="subtle"
             leftSection={<IconSparkles size={14} />}
             mt="xs"
-            loading={tagSuggestBusy}
+            loading={tagSuggestBusyFor === gif.id}
             onClick={handleSuggestTags}
           >
             Zaproponuj tagi
@@ -586,6 +590,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
             placeholder="Brak opisu"
             autosize
             minRows={2}
+            maxLength={MAX_STORED_DESCRIPTION_LENGTH}
             value={descriptionDraft}
             onChange={(e) => setDescriptionDraft(e.currentTarget.value)}
           />

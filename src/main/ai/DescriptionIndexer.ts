@@ -20,6 +20,11 @@ interface Deps {
 
 const keyOf = (k: GifKey) => `${k.type}:${k.id}`
 const descriptionOf = (gif: GifItem) => gif.aiDescription?.trim() ?? ''
+/**
+ * Only a description that was never written is generated. An empty string means the user
+ * cleared it on purpose, so it stays empty.
+ */
+const needsDescription = (gif: GifItem) => gif.aiDescription == null
 
 /**
  * Ollama could not be reached, as opposed to a bad or slow answer. A timeout counts
@@ -156,12 +161,18 @@ export class DescriptionIndexer {
   private hasWork(key: GifKey): boolean {
     const gif = this.find(key)
     if (!gif) return false
+    if (needsDescription(gif)) return true
     const text = descriptionOf(gif)
-    return !text || this.deps.store.needsEmbedding(key, OLLAMA_EMBED_MODEL, hashDescription(text))
+    return !!text && this.deps.store.needsEmbedding(key, OLLAMA_EMBED_MODEL, hashDescription(text))
   }
 
   private dropStaleVector(key: GifKey): void {
-    if (this.hasWork(key)) this.deps.store.delete(key)
+    const gif = this.find(key)
+    if (!gif) return
+    const text = descriptionOf(gif)
+    if (!text || this.deps.store.needsEmbedding(key, OLLAMA_EMBED_MODEL, hashDescription(text))) {
+      this.deps.store.delete(key)
+    }
   }
 
   /** Logged once per outage, not once per GIF or edit. */
@@ -237,7 +248,7 @@ export class DescriptionIndexer {
     let gif = this.find(key)
     if (!gif) return true // deleted while queued
 
-    if (!descriptionOf(gif)) {
+    if (needsDescription(gif)) {
       let description: string
       try {
         description = (await this.deps.describer.suggest(gif, { signal })).description
@@ -254,10 +265,12 @@ export class DescriptionIndexer {
         return true
       }
       if (discarded()) return true
+      // An empty answer is not saved, so the next backfill tries again.
+      if (!description.trim()) return true
       gif = this.find(key)
       if (!gif) return true
-      // The user (or Claude) may have written one meanwhile; never overwrite it.
-      if (!descriptionOf(gif)) {
+      // The user (or Claude) may have written or cleared one meanwhile; never overwrite it.
+      if (needsDescription(gif)) {
         const update = { aiDescription: description }
         if (key.type === 'local') await this.deps.organizer.updateLocalGif(key.id, update)
         else await this.deps.organizer.updateBookmark(key.id, update)

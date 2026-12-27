@@ -31,6 +31,9 @@ export const SYSTEM_FOLDERS = {
 
 export type GifType = 'local' | 'bookmark'
 
+/** Longest GIF description accepted from the renderer. */
+export const MAX_STORED_DESCRIPTION_LENGTH = 2000
+
 export interface GifKey {
   id: string
   type: GifType

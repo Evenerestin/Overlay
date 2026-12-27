@@ -125,6 +125,26 @@ describe('DescriptionIndexer', () => {
     expect(t.store.row(keyA)?.hash).toBe(hashDescription('a happy dog'))
   })
 
+  it('does not regenerate a description the user cleared, and drops its vector', async () => {
+    const t = setup([gif('a', 'local', 'a happy dog')])
+    t.indexer.enqueue(keyA)
+    await t.indexer.idle()
+    t.gifs[0].aiDescription = ''
+    t.indexer.enqueue(keyA)
+    await t.indexer.idle()
+    expect(t.suggest).not.toHaveBeenCalled()
+    expect(t.store.row(keyA)).toBeUndefined()
+  })
+
+  it('does not save an empty generated description', async () => {
+    const t = setup([gif('a')])
+    t.suggest.mockResolvedValueOnce({ description: '  ', tags: [] })
+    t.indexer.enqueue(keyA)
+    await t.indexer.idle()
+    expect(t.organizer.updateLocalGif).not.toHaveBeenCalled()
+    expect(t.gifs[0].aiDescription).toBeNull()
+  })
+
   it('the echo of its own write is a cheap no-op', async () => {
     const t = setup([gif('a')])
     const events: IndexProgress[] = []

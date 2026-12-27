@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IpcChannel } from '../shared/ipc-contract'
+import { MAX_STORED_DESCRIPTION_LENGTH } from '../shared/types'
 
 const gifType = z.enum(['local', 'bookmark'])
 
@@ -20,6 +21,11 @@ const httpUrl = z.string().refine((value) => {
     return false
   }
 }, 'Must be an http(s) URL')
+
+/** Other fields pass through to the services; a typed description is capped. */
+const gifUpdates = z.looseObject({
+  aiDescription: z.string().max(MAX_STORED_DESCRIPTION_LENGTH).nullable().optional()
+})
 
 export const ipcSchemas = {
   'get-folder-tree': z.tuple([]),
@@ -48,8 +54,8 @@ export const ipcSchemas = {
       source: z.string()
     })
   ]),
-  'update-local-gif': z.tuple([z.string(), z.record(z.string(), z.unknown())]),
-  'update-bookmark': z.tuple([z.string(), z.record(z.string(), z.unknown())]),
+  'update-local-gif': z.tuple([z.string(), gifUpdates]),
+  'update-bookmark': z.tuple([z.string(), gifUpdates]),
   'delete-gif': z.tuple([z.string(), gifType]),
   'toggle-favorite': z.tuple([z.string(), gifType]),
   'assign-to-folder': z.tuple([z.string(), z.string(), gifType]),
@@ -106,7 +112,10 @@ export const ipcSchemas = {
   'ai:suggest-tags': z.tuple([z.object({ id: z.string(), type: gifType })]),
   'ai:apply-tags': z.tuple([
     z.object({ id: z.string(), type: gifType }),
-    z.object({ tags: z.array(z.string().max(100)).max(50), description: z.string().max(2000) })
+    z.object({
+      tags: z.array(z.string().max(100)).max(50),
+      description: z.string().max(MAX_STORED_DESCRIPTION_LENGTH)
+    })
   ]),
   'ai:ollama-status': z.tuple([]),
   'ai:describe-status': z.tuple([]),
