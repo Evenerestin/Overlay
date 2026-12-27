@@ -1,6 +1,16 @@
-import { Button, Group, PasswordInput, Progress, Stack, Switch, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
-import { AppSettings, IndexProgress } from '../../../shared/types'
+import {
+  Anchor,
+  Button,
+  Code,
+  Group,
+  PasswordInput,
+  Progress,
+  Stack,
+  Switch,
+  Text
+} from '@mantine/core'
+import { useCallback, useEffect, useState } from 'react'
+import { AppSettings, IndexProgress, OllamaStatus } from '../../../shared/types'
 import { InsightsPanel } from './InsightsPanel'
 import { SectionLabel } from './SectionLabel'
 
@@ -9,6 +19,100 @@ interface AiSettingsSectionProps {
   applyUpdate: (updates: Partial<AppSettings>) => Promise<void>
   /** Called after the library changes (e.g. a duplicate is deleted) so the dashboard can refresh. */
   onMutated?: () => void
+}
+
+const OLLAMA_UNREACHABLE: OllamaStatus = {
+  running: false,
+  visionModel: false,
+  embedModel: false
+}
+
+function LocalAiSettings({
+  settings,
+  applyUpdate
+}: Pick<AiSettingsSectionProps, 'settings' | 'applyUpdate'>): React.JSX.Element {
+  const [status, setStatus] = useState<OllamaStatus | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [progress, setProgress] = useState<IndexProgress | null>(null)
+
+  const checkStatus = useCallback(async (): Promise<void> => {
+    setChecking(true)
+    try {
+      setStatus(await window.api.ai.getOllamaStatus())
+    } catch {
+      setStatus(OLLAMA_UNREACHABLE)
+    } finally {
+      setChecking(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    checkStatus()
+  }, [checkStatus])
+
+  useEffect(() => {
+    window.api.ai
+      .getDescribeStatus()
+      .then(setProgress)
+      .catch(() => undefined)
+    return window.api.ai.onDescribeProgress(setProgress)
+  }, [])
+
+  const missingModels = status
+    ? [!status.visionModel && 'gemma3:4b', !status.embedModel && 'embeddinggemma'].filter(Boolean)
+    : []
+  const percent =
+    progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0
+
+  return (
+    <Stack gap="xs">
+      <SectionLabel>Lokalne AI (Ollama)</SectionLabel>
+      <Switch
+        label="Lokalne AI (Ollama)"
+        description="Opisuje GIF-y i wyszukuje po opisach na tym komputerze, bez wysyłania obrazów na zewnątrz."
+        checked={settings.localAiEnabled}
+        // Turning it off stays possible when Ollama is gone.
+        disabled={!settings.localAiEnabled && !status?.running}
+        onChange={(e) => applyUpdate({ localAiEnabled: e.currentTarget.checked })}
+      />
+      {status && !status.running && (
+        <>
+          <Text size="xs" c="red">
+            Ollama niedostępna
+          </Text>
+          <Text size="xs" c="dimmed">
+            Zainstaluj Ollamę z{' '}
+            <Anchor inherit href="https://ollama.com/download" target="_blank" rel="noreferrer">
+              https://ollama.com/download
+            </Anchor>
+            , potem uruchom: <Code>ollama pull gemma3:4b</Code> i{' '}
+            <Code>ollama pull embeddinggemma</Code>
+          </Text>
+        </>
+      )}
+      {status?.running && missingModels.length > 0 && (
+        <Text size="xs" c="orange">
+          Brakuje modelu: {missingModels.join(', ')}
+        </Text>
+      )}
+      {status?.running && missingModels.length === 0 && (
+        <Text size="xs" c="green">
+          Gotowe
+        </Text>
+      )}
+      {progress?.running && (
+        <Stack gap={4}>
+          <Progress value={percent} animated />
+          <Text size="xs" c="dimmed">
+            Opisywanie: {progress.done} / {progress.total}
+          </Text>
+        </Stack>
+      )}
+      <Button variant="light" onClick={checkStatus} loading={checking}>
+        Sprawdź ponownie
+      </Button>
+    </Stack>
+  )
 }
 
 export function AiSettingsSection({
@@ -140,8 +244,10 @@ export function AiSettingsSection({
         onChange={(e) => applyUpdate({ aiTaggingEnabled: e.currentTarget.checked })}
       />
       <Text size="xs" c="dimmed">
-        „Zaproponuj tagi” i automatyczne tagowanie wysyłają obrazy GIF-ów do Anthropic.
+        Obrazy GIF-ów trafiają do Anthropic tylko przy włączonym automatycznym tagowaniu — także po
+        kliknięciu „Zaproponuj tagi”, o ile lokalne AI nie jest włączone i gotowe.
       </Text>
+      <LocalAiSettings settings={settings} applyUpdate={applyUpdate} />
     </Stack>
   )
 }

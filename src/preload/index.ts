@@ -93,6 +93,17 @@ const api = {
       return (): void => {
         ipcRenderer.removeListener('ai:index-progress', listener)
       }
+    },
+    getOllamaStatus: () => call('ai:ollama-status'),
+    getDescribeStatus: () => call('ai:describe-status'),
+    suggestTagsLocal: (key: IpcChannels['ai:suggest-tags-local']['args'][0]) =>
+      call('ai:suggest-tags-local', key),
+    onDescribeProgress: (callback: (progress: IndexProgress) => void) => {
+      const listener = (_event: unknown, progress: IndexProgress) => callback(progress)
+      ipcRenderer.on('ai:describe-progress', listener)
+      return (): void => {
+        ipcRenderer.removeListener('ai:describe-progress', listener)
+      }
     }
   },
   remote: {

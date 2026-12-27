@@ -84,7 +84,7 @@ Mantine-based (`@mantine/core`, `@mantine/dropzone`, `@mantine/form`). `App.tsx`
 
 ### AI subsystem (`src/main/ai/`)
 
-Two independent, **opt-in** features (both default off in `AppSettings`): `semanticSearchEnabled` (local CLIP embeddings) and `aiTaggingEnabled` (Claude auto-tagging). The `ai` namespace on `window.api` / `ai:*` channels exposes them; progress goes out via the `ai:index-progress` event.
+Three independent, **opt-in** features (all default off in `AppSettings`): `semanticSearchEnabled` (local CLIP embeddings), `aiTaggingEnabled` (Claude auto-tagging) and `localAiEnabled` (local Ollama descriptions). The `ai` namespace on `window.api` / `ai:*` channels exposes them; progress goes out via the `ai:index-progress` event and `ai:describe-progress` (descriptions).
 
 **Semantic search (local, no native modules)**
 - Inference runs in an Electron `utilityProcess` (`embedderWorker.ts`, driven by `Embedder.ts`) so CPU-heavy ONNX work never blocks the main process, using `onnxruntime-web` (WASM) because native modules can't be built here. `@huggingface/transformers`' Node build unconditionally `require()`s `onnxruntime-node`, so two things stub it: `package.json` `overrides` points `onnxruntime-node` at the empty `stubs/onnxruntime-node` package (so the native binding is never installed), and the worker patches `Module._load` to hand `onnxruntime-web` to that require. Keep both; either alone breaks (install fails, or load fails). Use `device: 'cpu'` — transformers' Node path rejects `'wasm'`.
@@ -99,6 +99,16 @@ Two independent, **opt-in** features (both default off in `AppSettings`): `seman
 - `AutoTagger.ts` sends 3 frames to `AUTO_TAG_MODEL` (`claude-opus-5-5`) using structured outputs (`output_config.format` via `zodOutputFormat`) with `effort: 'low'`. Don't switch to forced `tool_choice` — it returns a 400 on this model. No server-side fallbacks (model/retry) exist yet.
 - The API key is stored only via `safeStorage` (`apiKeyStore.ts`), never plaintext, and never sent to the renderer — the renderer can only `setApiKey` and ask `hasApiKey`.
 - `AutoTagQueue` runs jobs sequentially; `cancelAll()` on opt-out drops queued and in-flight jobs.
+- The main process enforces the opt-in: `ai:suggest-tags` throws unless `aiTaggingEnabled` is on, not only the renderer.
+
+**Local descriptions (Ollama)**
+- `OllamaClient` talks to `OLLAMA_BASE_URL` (`http://127.0.0.1:11434`, `constants.ts`), a constant that is deliberately not configurable (SSRF). Redirects are refused. Vision model `gemma3:4b` (`OLLAMA_VISION_MODEL`) writes descriptions; `embeddinggemma` (`OLLAMA_EMBED_MODEL`) embeds them. Opt-in is `localAiEnabled`; `DescriptionIndexer` and search both no-op when it is off.
+- EmbeddingGemma needs prefixes: documents get `title: none | text: ` (`DescriptionIndexer.ts`), queries get `task: search result | query: ` (`queryEmbedder.ts`). Do not drop them.
+- `LocalDescriber` asks for a JSON answer (`description` + `tags`) for 3 frames and validates it with zod. Descriptions are written in English.
+- Vectors live in `gif_text_embeddings` (`DescriptionStore.ts`), one row per GIF, keyed by `text_hash` (sha256 of the trimmed description). Editing a description changes the hash, so it re-embeds; `enqueue` drops the stale vector even while indexing is disabled.
+- `DescriptionIndexer` never overwrites a non-empty description. Timeouts and bad answers fail only that GIF (`markFailed` for embed errors; an empty description is retried on the next backfill). Only connection errors (`isConnectionError`) stop the queue.
+- `EnhancedSearch.hybridSearch` fuses three ranked lists (fuzzy, CLIP, description) with RRF. `RRF_K = 60` is in `rrf.ts`. Match thresholds are in `EnhancedSearch.ts`: `SEM_MATCH_THRESHOLD` (0.25, CLIP) plus `SEM_RELATIVE_MARGIN` (0.02: a CLIP match must be within it of the best CLIP score, since text-to-image cosines are compressed) and `DESC_MATCH_THRESHOLD` (0.35, descriptions). Tune them there. `EnhancedSearch.warmUp()` loads both query models at start, when either feature is turned on and when the overlay opens, so the first query does not time out.
+- Query embeds race `TEXT_EMBED_TIMEOUT_MS` (1500 ms, `queryEmbedder.ts`) and fall back to the other sources on timeout. The HTTP request itself keeps its own timeout, so a cold model load can finish in the background.
 
 ### Remote GIF providers (`src/main/remote/`)
 

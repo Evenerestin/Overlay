@@ -12,6 +12,7 @@ import {
   GifType,
   IndexProgress,
   LocalGif,
+  OllamaStatus,
   RemoteGif,
   RemoteGifPage,
   SearchOptions,
@@ -98,6 +99,9 @@ export interface IpcChannels {
   'ai:has-api-key': { args: []; result: boolean }
   'ai:suggest-tags': { args: [GifKey]; result: TagSuggestion }
   'ai:apply-tags': { args: [GifKey, TagSuggestion]; result: void }
+  'ai:ollama-status': { args: []; result: OllamaStatus }
+  'ai:describe-status': { args: []; result: IndexProgress }
+  'ai:suggest-tags-local': { args: [GifKey]; result: TagSuggestion }
   'remote:search': { args: [string, string | null]; result: RemoteGifPage }
   'remote:trending': { args: [string | null]; result: RemoteGifPage }
   'remote:send': {

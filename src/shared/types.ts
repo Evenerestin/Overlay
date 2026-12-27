@@ -31,6 +31,9 @@ export const SYSTEM_FOLDERS = {
 
 export type GifType = 'local' | 'bookmark'
 
+/** Longest GIF description accepted from the renderer. */
+export const MAX_STORED_DESCRIPTION_LENGTH = 2000
+
 export interface GifKey {
   id: string
   type: GifType
@@ -193,12 +196,17 @@ export interface AppSettings {
   semanticSearchEnabled: boolean
   /** Automatic AI tagging of new gifs (Task 6). */
   aiTaggingEnabled: boolean
+  /** Local GIF descriptions and description search via Ollama. */
+  localAiEnabled: boolean
   /** Remote GIF provider shown in the overlay; only one is active at a time. */
   gifProvider: GifProviderId
 }
 
-/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress'. */
+/** Progress of the background embedding indexer, pushed to renderers via 'ai:index-progress' (and 'ai:describe-progress' for descriptions). */
 export type IndexProgress = { done: number; total: number; running: boolean }
+
+/** Availability of the local Ollama server and the two models it needs. */
+export type OllamaStatus = { running: boolean; visionModel: boolean; embedModel: boolean }
 
 /** A folder that a gif's embedding resembles, with cosine similarity to the folder centroid. */
 export type FolderSuggestion = { folderId: string; score: number }

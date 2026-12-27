@@ -9,6 +9,7 @@ import {
   Skeleton,
   Stack,
   Text,
+  Textarea,
   useComputedColorScheme,
   useMantineTheme
 } from '@mantine/core'
@@ -29,8 +30,16 @@ import {
   IconTrash,
   IconX
 } from '@tabler/icons-react'
-import { useCallback, useEffect, useState } from 'react'
-import { Folder, FolderTreeNode, GifItem, GifType, TagSuggestion } from '../../../shared/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Folder,
+  FolderTreeNode,
+  GifItem,
+  GifKey,
+  GifType,
+  MAX_STORED_DESCRIPTION_LENGTH,
+  TagSuggestion
+} from '../../../shared/types'
 import { getDashboardGlassPanelStyle } from '../theme/glass'
 import { formatDate, formatFileSize } from '../utils/format'
 import { FolderPickerMenu } from './FolderPickerMenu'
@@ -47,6 +56,16 @@ async function resolveGifTypes(ids: string[]): Promise<{ id: string; type: GifTy
   return details
     .map((detail, i) => (detail ? { id: ids[i], type: detail.gif.type } : null))
     .filter((entry): entry is { id: string; type: GifType } => entry !== null)
+}
+
+/**
+ * The local model when local AI is on, Claude (opt-in, checked by main) otherwise. No
+ * fallback to Claude: a busy or loading Ollama is reported, not silently swapped.
+ */
+async function suggestTagsFor(key: GifKey): Promise<TagSuggestion> {
+  const settings = await window.api.system.getSettings()
+  if (settings.localAiEnabled) return window.api.ai.suggestTagsLocal(key)
+  return window.api.ai.suggestTags(key)
 }
 
 export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelProps) {
@@ -66,7 +85,12 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const [bulkBusy, setBulkBusy] = useState(false)
   const [suggestions, setSuggestions] = useState<{ folderId: string; name: string }[]>([])
   const [tagSuggestion, setTagSuggestion] = useState<TagSuggestion | null>(null)
-  const [tagSuggestBusy, setTagSuggestBusy] = useState(false)
+  // The gif a tag suggestion is running for, so another gif's button is not shown as busy.
+  const [tagSuggestBusyFor, setTagSuggestBusyFor] = useState<string | null>(null)
+  const [descriptionDraft, setDescriptionDraft] = useState('')
+  const [descriptionBusy, setDescriptionBusy] = useState(false)
+  // A local suggestion can take minutes; this tells whether its gif is still shown.
+  const shownGifId = useRef<string | undefined>(undefined)
 
   const loadGifDetails = useCallback(async (gifId: string) => {
     const details = await window.api.gifs.getDetails(gifId)
@@ -87,11 +111,17 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
   const gifKind = gif?.type
   // Drop the previous gif's chips immediately when the selection changes.
   useEffect(() => {
-    void gifId
     void gifKind
+    shownGifId.current = gifId
     setSuggestions([])
     setTagSuggestion(null)
   }, [gifId, gifKind])
+  const savedDescription = gif?.aiDescription ?? ''
+  // Reset the draft on another gif or a newly stored description, not on unrelated reloads.
+  useEffect(() => {
+    void gifId
+    setDescriptionDraft(savedDescription)
+  }, [gifId, savedDescription])
   useEffect(() => {
     // `folders` is a dependency so suggestions refresh after the gif is assigned somewhere.
     void folders
@@ -338,10 +368,36 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
     }
   }
 
-  const handleSuggestTags = async () => {
-    setTagSuggestBusy(true)
+  const handleSaveDescription = async () => {
+    setDescriptionBusy(true)
     try {
-      setTagSuggestion(await window.api.ai.suggestTags({ id: gif.id, type: gif.type }))
+      // Empty (not null) marks a cleared description, which is then not regenerated.
+      const update = { aiDescription: descriptionDraft.trim() }
+      if (gif.type === 'local') {
+        await window.api.gifs.updateLocal(gif.id, update)
+      } else {
+        await window.api.gifs.updateBookmark(gif.id, update)
+      }
+      setDescriptionDraft(update.aiDescription)
+      await loadGifDetails(gif.id)
+      onMutated?.()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Nie udało się zapisać opisu',
+        message: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setDescriptionBusy(false)
+    }
+  }
+
+  const handleSuggestTags = async () => {
+    if (tagSuggestBusyFor === gif.id) return
+    setTagSuggestBusyFor(gif.id)
+    try {
+      const suggestion = await suggestTagsFor({ id: gif.id, type: gif.type })
+      if (shownGifId.current === gif.id) setTagSuggestion(suggestion)
     } catch (error) {
       notifications.show({
         color: 'red',
@@ -349,7 +405,7 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
         message: error instanceof Error ? error.message : String(error)
       })
     } finally {
-      setTagSuggestBusy(false)
+      setTagSuggestBusyFor((current) => (current === gif.id ? null : current))
     }
   }
 
@@ -496,16 +552,11 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
             variant="subtle"
             leftSection={<IconSparkles size={14} />}
             mt="xs"
-            loading={tagSuggestBusy}
+            loading={tagSuggestBusyFor === gif.id}
             onClick={handleSuggestTags}
           >
             Zaproponuj tagi
           </Button>
-          {gif.aiDescription && !tagSuggestion && (
-            <Text size="xs" c="dimmed" mt="xs">
-              {gif.aiDescription}
-            </Text>
-          )}
           {tagSuggestion && (
             <Box mt="xs">
               <Group gap={4} mb={4}>
@@ -530,6 +581,29 @@ export function DetailsPanel({ selectedGifs, onClose, onMutated }: DetailsPanelP
               </Group>
             </Box>
           )}
+        </Box>
+
+        {/* Description */}
+        <Box>
+          <Textarea
+            label="Opis"
+            placeholder="Brak opisu"
+            autosize
+            minRows={2}
+            maxLength={MAX_STORED_DESCRIPTION_LENGTH}
+            value={descriptionDraft}
+            onChange={(e) => setDescriptionDraft(e.currentTarget.value)}
+          />
+          <Button
+            size="sm"
+            variant="subtle"
+            mt="xs"
+            loading={descriptionBusy}
+            disabled={descriptionDraft.trim() === savedDescription.trim()}
+            onClick={handleSaveDescription}
+          >
+            Zapisz
+          </Button>
         </Box>
 
         {/* Stats */}

@@ -5,10 +5,15 @@ import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from 
 import { AutoTagger } from './ai/AutoTagger'
 import { AutoTagQueue } from './ai/AutoTagQueue'
 import { getApiKey, getSecret, hasApiKey, hasSecret, setApiKey, setSecret } from './ai/apiKeyStore'
-import { MODEL_ID } from './ai/constants'
+import { MODEL_ID, OLLAMA_EMBED_MODEL } from './ai/constants'
+import { DescriptionIndexer } from './ai/DescriptionIndexer'
+import { DescriptionStore } from './ai/DescriptionStore'
 import { disposeEmbedder, getEmbedder } from './ai/Embedder'
 import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
 import { EmbeddingStore } from './ai/EmbeddingStore'
+import { LocalDescriber } from './ai/LocalDescriber'
+import { OllamaClient } from './ai/OllamaClient'
+import { ollamaQueryEmbedder } from './ai/queryEmbedder'
 import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
@@ -28,6 +33,9 @@ let folderManager: FolderManager
 let gifOrganizer: GifOrganizer
 let embeddingIndexer: EmbeddingIndexer
 let embeddingStore: EmbeddingStore
+let descriptionIndexer: DescriptionIndexer
+let ollama: OllamaClient
+let localDescriber: LocalDescriber
 let enhancedSearch: EnhancedSearch
 let settingsManager: SettingsManager
 /** Builds a tagger with a fresh client so a changed API key takes effect immediately. */
@@ -115,6 +123,7 @@ const autoTagQueue = new AutoTagQueue({
  */
 export function shutdownServices(): void {
   embeddingIndexer?.stop()
+  descriptionIndexer?.stop()
   autoTagQueue.cancelAll()
   disposeEmbedder()
 }
@@ -139,10 +148,19 @@ export async function initializeServices() {
   settingsManager = new SettingsManager()
   const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
   embeddingStore = new EmbeddingStore()
+  const localAiEnabled = () => settingsManager.getAll().localAiEnabled
+  ollama = new OllamaClient()
+  localDescriber = new LocalDescriber({ ollama })
+  const descriptionStore = new DescriptionStore()
   enhancedSearch = new EnhancedSearch(gifOrganizer, {
     store: embeddingStore,
     embedder: getEmbedder(),
-    enabled: semanticEnabled
+    enabled: semanticEnabled,
+    description: {
+      embedQuery: ollamaQueryEmbedder(ollama),
+      getVectors: () => descriptionStore.getAllVectors(OLLAMA_EMBED_MODEL),
+      enabled: localAiEnabled
+    }
   })
 
   embeddingIndexer = new EmbeddingIndexer({
@@ -156,19 +174,37 @@ export async function initializeServices() {
       if (!win.isDestroyed()) win.webContents.send('ai:index-progress', p)
     }
   })
+  descriptionIndexer = new DescriptionIndexer({
+    describer: localDescriber,
+    ollama,
+    store: descriptionStore,
+    organizer: gifOrganizer,
+    enabled: localAiEnabled
+  })
+  descriptionIndexer.onProgress((p) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('ai:describe-progress', p)
+    }
+  })
+
   gifOrganizer.setChangeListener((e) => {
     if (e.kind === 'added') {
       embeddingIndexer.enqueue(e.key)
+      descriptionIndexer.enqueue(e.key)
       autoTagQueue.enqueue(e.key)
-    } else embeddingIndexer.remove(e.key)
+    } else if (e.kind === 'updated') {
+      descriptionIndexer.enqueue(e.key)
+    } else {
+      embeddingIndexer.remove(e.key)
+      descriptionIndexer.remove(e.key) // also deletes the stored vector
+    }
   })
 
   await gifOrganizer.backfillMissingDimensions()
 
-  if (semanticEnabled()) {
-    embeddingIndexer.backfill()
-    enhancedSearch.warmUp()
-  }
+  if (semanticEnabled()) embeddingIndexer.backfill()
+  if (localAiEnabled()) descriptionIndexer.backfill()
+  enhancedSearch.warmUp()
 
   log.info('Services initialized')
 }
@@ -407,6 +443,7 @@ export function registerIpcHandlers() {
 
     const wasSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
     const wasTaggingEnabled = settingsManager.getAll().aiTaggingEnabled
+    const wasLocalAiEnabled = settingsManager.getAll().localAiEnabled
     for (const [key, value] of Object.entries(updates)) {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
@@ -417,6 +454,12 @@ export function registerIpcHandlers() {
     }
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
     if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
+    const isLocalAiEnabled = settingsManager.getAll().localAiEnabled
+    if (!wasLocalAiEnabled && isLocalAiEnabled) {
+      descriptionIndexer.backfill()
+      enhancedSearch.warmUp()
+    }
+    if (wasLocalAiEnabled && !isLocalAiEnabled) descriptionIndexer.stop()
 
     return settingsManager.getAll()
   })
@@ -428,11 +471,33 @@ export function registerIpcHandlers() {
 
   handle('ai:has-api-key', async () => hasApiKey())
 
-  handle('ai:suggest-tags', async (key) => getAutoTagger().suggest(findGif(key)))
+  handle('ai:suggest-tags', async (key) => {
+    // Enforced here, not only in the renderer: images leave the machine only after opt-in.
+    if (!settingsManager.getAll().aiTaggingEnabled) {
+      throw new Error('Auto-tagowanie Claude jest wyłączone — włącz je w Ustawieniach → AI.')
+    }
+    return getAutoTagger().suggest(findGif(key))
+  })
 
   handle('ai:apply-tags', async (key, suggestion) => {
     // Re-read the gif so we merge into its current tags, not a stale renderer copy.
     await new AutoTagger({ organizer: gifOrganizer }).apply(findGif(key), suggestion)
+  })
+
+  handle('ai:ollama-status', async () => {
+    const status = await ollama.status()
+    // Models may have been pulled since the last backfill. Skipped while a batch is running,
+    // so repeated checks don't queue anything twice.
+    const ready = status.running && status.visionModel && status.embedModel
+    if (ready && !descriptionIndexer.getProgress().running) descriptionIndexer.backfill()
+    return status
+  })
+
+  handle('ai:describe-status', async () => descriptionIndexer.getProgress())
+
+  handle('ai:suggest-tags-local', async (key) => {
+    if (!settingsManager.getAll().localAiEnabled) throw new Error('Lokalne AI jest wyłączone.')
+    return localDescriber.suggest(findGif(key))
   })
 
   handle('ai:index-status', async () => {

@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoPasteEnabled: false,
   semanticSearchEnabled: false,
   aiTaggingEnabled: false,
+  localAiEnabled: false,
   gifProvider: 'klipy'
 }
 
@@ -29,6 +30,7 @@ export class SettingsManager {
       autoPasteEnabled: this.store.get('autoPasteEnabled'),
       semanticSearchEnabled: this.store.get('semanticSearchEnabled'),
       aiTaggingEnabled: this.store.get('aiTaggingEnabled'),
+      localAiEnabled: this.store.get('localAiEnabled'),
       gifProvider: this.store.get('gifProvider')
     }
   }
