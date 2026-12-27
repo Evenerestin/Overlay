@@ -47,6 +47,16 @@ export class EnhancedSearch {
     this.semantic = semantic
   }
 
+  /**
+   * Starts the worker and loads the text model ahead of the first query, which would
+   * otherwise hit the timeout while the model loads and get fuzzy-only results.
+   */
+  warmUp(): void {
+    const sem = this.semantic
+    if (!sem || !sem.enabled() || this.embedInFlight) return
+    this.coalescedEmbed(sem, 'a gif').catch((err) => log.debug('Search warm-up failed:', err))
+  }
+
   async search(options: SearchOptions): Promise<SearchResult> {
     let gifs: GifItem[] = []
 

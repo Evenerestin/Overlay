@@ -122,6 +122,11 @@ export function shutdownServices(): void {
 let mainWindowGetter: () => BrowserWindow | null = () => null
 
 /** Lets index.ts (which owns the actual BrowserWindow instance) supply it here without a circular import — same pattern as setOverlayWindowGetter in pasteAutomation.ts. */
+/** Loads the search model before the user types; a no-op when semantic search is off. */
+export function warmUpSearch(): void {
+  enhancedSearch?.warmUp()
+}
+
 export function setMainWindowGetter(getter: () => BrowserWindow | null): void {
   mainWindowGetter = getter
 }
@@ -160,7 +165,10 @@ export async function initializeServices() {
 
   await gifOrganizer.backfillMissingDimensions()
 
-  if (semanticEnabled()) embeddingIndexer.backfill()
+  if (semanticEnabled()) {
+    embeddingIndexer.backfill()
+    enhancedSearch.warmUp()
+  }
 
   log.info('Services initialized')
 }
@@ -403,7 +411,10 @@ export function registerIpcHandlers() {
       settingsManager.set(key as keyof typeof updates, value as never)
     }
     const isSemanticEnabled = settingsManager.getAll().semanticSearchEnabled
-    if (!wasSemanticEnabled && isSemanticEnabled) embeddingIndexer.backfill()
+    if (!wasSemanticEnabled && isSemanticEnabled) {
+      embeddingIndexer.backfill()
+      enhancedSearch.warmUp()
+    }
     if (wasSemanticEnabled && !isSemanticEnabled) embeddingIndexer.stop()
     if (wasTaggingEnabled && !settingsManager.getAll().aiTaggingEnabled) autoTagQueue.cancelAll()
 
