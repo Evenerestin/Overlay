@@ -429,7 +429,13 @@ export function registerIpcHandlers() {
 
   handle('ai:has-api-key', async () => hasApiKey())
 
-  handle('ai:suggest-tags', async (key) => getAutoTagger().suggest(findGif(key)))
+  handle('ai:suggest-tags', async (key) => {
+    // Enforced here, not only in the renderer: images leave the machine only after opt-in.
+    if (!settingsManager.getAll().aiTaggingEnabled) {
+      throw new Error('Auto-tagowanie Claude jest wyłączone — włącz je w Ustawieniach → AI.')
+    }
+    return getAutoTagger().suggest(findGif(key))
+  })
 
   handle('ai:apply-tags', async (key, suggestion) => {
     // Re-read the gif so we merge into its current tags, not a stale renderer copy.

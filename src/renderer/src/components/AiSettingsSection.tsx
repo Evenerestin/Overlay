@@ -244,9 +244,8 @@ export function AiSettingsSection({
         onChange={(e) => applyUpdate({ aiTaggingEnabled: e.currentTarget.checked })}
       />
       <Text size="xs" c="dimmed">
-        Automatyczne tagowanie i „Zaproponuj tagi” wysyłają obrazy GIF-ów do Anthropic. Przy
-        włączonym lokalnym AI „Zaproponuj tagi” korzysta z Anthropic tylko wtedy, gdy Ollama nie
-        jest gotowa, a automatyczne tagowanie jest włączone.
+        Obrazy GIF-ów trafiają do Anthropic tylko przy włączonym automatycznym tagowaniu — także po
+        kliknięciu „Zaproponuj tagi”, o ile lokalne AI nie jest włączone i gotowe.
       </Text>
       <LocalAiSettings settings={settings} applyUpdate={applyUpdate} />
     </Stack>

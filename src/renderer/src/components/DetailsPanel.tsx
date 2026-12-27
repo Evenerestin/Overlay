@@ -57,19 +57,12 @@ async function resolveGifTypes(ids: string[]): Promise<{ id: string; type: GifTy
     .filter((entry): entry is { id: string; type: GifType } => entry !== null)
 }
 
-/**
- * Uses the local model when it is enabled and ready, Claude otherwise. With local AI on,
- * images only go to Anthropic if the user has also opted in to Claude tagging.
- */
+/** Uses the local model when it is enabled and ready, Claude (opt-in, checked by main) otherwise. */
 async function suggestTagsFor(key: GifKey): Promise<TagSuggestion> {
   const settings = await window.api.system.getSettings()
   if (settings.localAiEnabled) {
     const status = await window.api.ai.getOllamaStatus()
     if (status.running && status.visionModel) return window.api.ai.suggestTagsLocal(key)
-    // The key itself is checked by the main process.
-    if (!settings.aiTaggingEnabled) {
-      throw new Error('Lokalne AI nie jest gotowe. Sprawdź Ollamę w Ustawieniach → AI.')
-    }
   }
   return window.api.ai.suggestTags(key)
 }
