@@ -95,6 +95,14 @@ const api = {
       }
     }
   },
+  remote: {
+    search: (query: string, cursor: string | null) => call('remote:search', query, cursor),
+    trending: (cursor: string | null) => call('remote:trending', cursor),
+    send: (gif: IpcChannels['remote:send']['args'][0]) => call('remote:send', gif),
+    setKey: (provider: IpcChannels['remote:set-key']['args'][0], key: string | null) =>
+      call('remote:set-key', provider, key),
+    hasKey: (provider: IpcChannels['remote:has-key']['args'][0]) => call('remote:has-key', provider)
+  },
   overlay: {
     toggle: () => ipcRenderer.send('toggle-overlay'),
     close: () => ipcRenderer.send('close-overlay'),

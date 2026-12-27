@@ -8,9 +8,12 @@ import {
   FolderTreeNode,
   GifItem,
   GifKey,
+  GifProviderId,
   GifType,
   IndexProgress,
   LocalGif,
+  RemoteGif,
+  RemoteGifPage,
   SearchOptions,
   SearchResult,
   SendResult,
@@ -95,6 +98,14 @@ export interface IpcChannels {
   'ai:has-api-key': { args: []; result: boolean }
   'ai:suggest-tags': { args: [GifKey]; result: TagSuggestion }
   'ai:apply-tags': { args: [GifKey, TagSuggestion]; result: void }
+  'remote:search': { args: [string, string | null]; result: RemoteGifPage }
+  'remote:trending': { args: [string | null]; result: RemoteGifPage }
+  'remote:send': {
+    args: [RemoteGif]
+    result: { success: boolean; method: 'clipboard'; error?: string }
+  }
+  'remote:set-key': { args: [GifProviderId, string | null]; result: void }
+  'remote:has-key': { args: [GifProviderId]; result: boolean }
 }
 
 export type IpcChannel = keyof IpcChannels
