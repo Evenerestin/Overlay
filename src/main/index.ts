@@ -200,6 +200,12 @@ function createOverlayWindow(): Promise<void> {
     }
   })
 
+  // backgroundThrottling: false (above) keeps the page 'visible' while hidden,
+  // so the renderer can't detect a re-show on its own.
+  const { webContents } = overlayWindow
+  overlayWindow.on('show', () => webContents.send('overlay-visibility', true))
+  overlayWindow.on('hide', () => webContents.send('overlay-visibility', false))
+
   overlayWindow.on('focus', () => {
     suppressOverlayAutoHide = false
   })

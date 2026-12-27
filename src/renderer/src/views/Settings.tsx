@@ -13,6 +13,7 @@ import { modals } from '@mantine/modals'
 import { useEffect, useState } from 'react'
 import { AppSettings } from '../../../shared/types'
 import { AiSettingsSection } from '../components/AiSettingsSection'
+import { RemoteProviderSection } from '../components/RemoteProviderSection'
 import { SectionLabel } from '../components/SectionLabel'
 
 interface SettingsProps {
@@ -151,6 +152,8 @@ export function Settings({ opened, onClose, onDataCleared }: SettingsProps): Rea
             checked={settings.autoPasteEnabled}
             onChange={(e) => applyUpdate({ autoPasteEnabled: e.currentTarget.checked })}
           />
+
+          <RemoteProviderSection settings={settings} applyUpdate={applyUpdate} />
 
           <AiSettingsSection
             settings={settings}

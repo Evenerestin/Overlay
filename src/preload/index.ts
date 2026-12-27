@@ -106,7 +106,14 @@ const api = {
   overlay: {
     toggle: () => ipcRenderer.send('toggle-overlay'),
     close: () => ipcRenderer.send('close-overlay'),
-    suppressAutoHide: (value: boolean) => ipcRenderer.send('overlay-suppress-autohide', value)
+    suppressAutoHide: (value: boolean) => ipcRenderer.send('overlay-suppress-autohide', value),
+    onVisibilityChange: (callback: (visible: boolean) => void) => {
+      const listener = (_event: unknown, visible: boolean) => callback(visible)
+      ipcRenderer.on('overlay-visibility', listener)
+      return (): void => {
+        ipcRenderer.removeListener('overlay-visibility', listener)
+      }
+    }
   },
   windowControls: {
     minimize: () => ipcRenderer.send('main-window-minimize'),
