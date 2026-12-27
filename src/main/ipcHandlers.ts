@@ -5,7 +5,7 @@ import { BookmarkedGif, FolderTreeNode, GifKey, LocalGif, SYSTEM_FOLDERS } from 
 import { AutoTagger } from './ai/AutoTagger'
 import { AutoTagQueue } from './ai/AutoTagQueue'
 import { getApiKey, hasApiKey, setApiKey } from './ai/apiKeyStore'
-import { MODEL_ID } from './ai/constants'
+import { MODEL_ID, OLLAMA_EMBED_MODEL } from './ai/constants'
 import { DescriptionIndexer } from './ai/DescriptionIndexer'
 import { DescriptionStore } from './ai/DescriptionStore'
 import { disposeEmbedder, getEmbedder } from './ai/Embedder'
@@ -13,6 +13,7 @@ import { EmbeddingIndexer } from './ai/EmbeddingIndexer'
 import { EmbeddingStore } from './ai/EmbeddingStore'
 import { LocalDescriber } from './ai/LocalDescriber'
 import { OllamaClient } from './ai/OllamaClient'
+import { ollamaQueryEmbedder } from './ai/queryEmbedder'
 import { clusterVectors, findDuplicates, suggestFolders } from './ai/vectorInsights'
 import { getDatabaseManager, initializeDatabase } from './database/Database'
 import { updateAccelerator } from './globalShortcutManager'
@@ -87,10 +88,18 @@ export async function initializeServices() {
   settingsManager = new SettingsManager()
   const semanticEnabled = () => settingsManager.getAll().semanticSearchEnabled
   embeddingStore = new EmbeddingStore()
+  const localAiEnabled = () => settingsManager.getAll().localAiEnabled
+  const ollama = new OllamaClient()
+  const descriptionStore = new DescriptionStore()
   enhancedSearch = new EnhancedSearch(gifOrganizer, {
     store: embeddingStore,
     embedder: getEmbedder(),
-    enabled: semanticEnabled
+    enabled: semanticEnabled,
+    description: {
+      embedQuery: ollamaQueryEmbedder(ollama),
+      getVectors: () => descriptionStore.getAllVectors(OLLAMA_EMBED_MODEL),
+      enabled: localAiEnabled
+    }
   })
 
   embeddingIndexer = new EmbeddingIndexer({
@@ -104,12 +113,10 @@ export async function initializeServices() {
       if (!win.isDestroyed()) win.webContents.send('ai:index-progress', p)
     }
   })
-  const localAiEnabled = () => settingsManager.getAll().localAiEnabled
-  const ollama = new OllamaClient()
   descriptionIndexer = new DescriptionIndexer({
     describer: new LocalDescriber({ ollama }),
     ollama,
-    store: new DescriptionStore(),
+    store: descriptionStore,
     organizer: gifOrganizer,
     enabled: localAiEnabled
   })
