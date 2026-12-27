@@ -72,15 +72,15 @@ export function RemoteGifBrowser({ provider, maxWidth }: RemoteGifBrowserProps):
     try {
       const result = await window.api.remote.send(gif)
       if (!result.success) {
-        throw new Error(result.error || 'Unknown error')
+        throw new Error(result.error || 'Nieznany błąd')
       }
       window.api.overlay.close()
     } catch (err) {
-      console.error('Failed to send GIF:', err)
+      console.error('Failed to send remote GIF:', err)
       notifications.show({
         color: 'red',
-        title: 'Failed to send GIF',
-        message: String(err),
+        title: 'Nie udało się wysłać GIF-a',
+        message: err instanceof Error ? err.message : String(err),
         autoClose: 5000
       })
     } finally {
