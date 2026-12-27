@@ -74,6 +74,20 @@ CREATE TABLE IF NOT EXISTS gif_embeddings (
   PRIMARY KEY (gif_id, gif_type)
 );
 
+-- Embeddings of gif text descriptions; text_hash detects edited descriptions
+CREATE TABLE IF NOT EXISTS gif_text_embeddings (
+  gif_id TEXT NOT NULL,
+  gif_type TEXT NOT NULL CHECK(gif_type IN ('local','bookmark')),
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  vector BLOB,
+  text_hash TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('ok','failed')),
+  error TEXT,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (gif_id, gif_type)
+);
+
 -- Application settings
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
