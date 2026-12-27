@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IpcChannel } from '../shared/ipc-contract'
+import { MAX_ID_LENGTH, MAX_MEDIA_URL_LENGTH, MAX_TITLE_LENGTH } from './remote/constants'
 
 const gifType = z.enum(['local', 'bookmark'])
 
@@ -23,14 +24,14 @@ const httpUrl = z.string().refine((value) => {
 
 const gifProvider = z.enum(['klipy', 'giphy'])
 const remoteCursor = z.string().max(200).nullable()
-const mediaUrl = z.string().max(2048)
+const mediaUrl = z.string().max(MAX_MEDIA_URL_LENGTH)
 const dimension = z.number().finite().nonnegative()
 
 /** Shape only: where `url` may point is checked in remote/validateRemoteSend.ts. */
 const remoteGif = z.object({
   provider: gifProvider,
-  id: z.string().max(200),
-  title: z.string().max(500),
+  id: z.string().max(MAX_ID_LENGTH),
+  title: z.string().max(MAX_TITLE_LENGTH),
   previewUrl: mediaUrl,
   previewWidth: dimension,
   previewHeight: dimension,

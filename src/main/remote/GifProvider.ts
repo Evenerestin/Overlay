@@ -1,6 +1,13 @@
 import type { GifProviderId, RemoteGif, RemoteGifPage } from '../../shared/types'
 import log from '../logger'
-import { MAX_QUERY_LENGTH, MAX_REMOTE_RESPONSE_BYTES, REMOTE_TIMEOUT_MS } from './constants'
+import {
+  MAX_ID_LENGTH,
+  MAX_MEDIA_URL_LENGTH,
+  MAX_QUERY_LENGTH,
+  MAX_REMOTE_RESPONSE_BYTES,
+  MAX_TITLE_LENGTH,
+  REMOTE_TIMEOUT_MS
+} from './constants'
 import { connectionError, missingKeyError, statusError } from './providerErrors'
 
 export interface GifProvider {
@@ -42,6 +49,21 @@ export function isAllowedMediaUrl(provider: GifProviderId, url: string): boolean
 
 export function hasAllowedMedia(gif: RemoteGif): boolean {
   return isAllowedMediaUrl(gif.provider, gif.previewUrl) && isAllowedMediaUrl(gif.provider, gif.url)
+}
+
+/**
+ * The mapped item as the renderer gets it: none if it has foreign media or an id or URL too
+ * long to be sent back, otherwise with the title cut to fit.
+ */
+export function toListedItems(gif: RemoteGif): RemoteGif[] {
+  const tooLong =
+    gif.id.length > MAX_ID_LENGTH ||
+    gif.url.length > MAX_MEDIA_URL_LENGTH ||
+    gif.previewUrl.length > MAX_MEDIA_URL_LENGTH
+  if (tooLong || !hasAllowedMedia(gif)) return []
+  // The second replace drops half of a surrogate pair left at the cut.
+  const title = gif.title.slice(0, MAX_TITLE_LENGTH).replace(/[\uD800-\uDBFF]$/, '')
+  return [{ ...gif, title }]
 }
 
 /** Trimmed and length-capped; an empty result means "show trending". */

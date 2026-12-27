@@ -142,3 +142,31 @@ describe('GiphyProvider failures', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 })
+
+describe('GiphyProvider items fit the IPC schema', () => {
+  it('truncates a long title to 500 characters', async () => {
+    const { provider } = setup(page([{ ...item('a'), title: 'y'.repeat(600) }]))
+    const { items } = await provider.trending(null)
+    expect(items[0].title).toBe('y'.repeat(500))
+  })
+
+  it('skips items with an over-long id or media URL', async () => {
+    const longName = 'n'.repeat(2048)
+    const withImages = (id: string, original: string, preview: string) => ({
+      ...item(id),
+      images: {
+        original: rendition(original, '10', '10'),
+        fixed_width: rendition(preview, '10', '10')
+      }
+    })
+    const data = [
+      item('i'.repeat(201)),
+      withImages('u', longName, 'u'),
+      withImages('p', 'p', longName),
+      item('i'.repeat(200))
+    ]
+    const { provider } = setup(page(data))
+    const { items } = await provider.trending(null)
+    expect(items.map((gif) => gif.id)).toEqual(['i'.repeat(200)])
+  })
+})

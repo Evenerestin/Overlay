@@ -217,3 +217,26 @@ describe('KlipyProvider failures', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 })
+
+describe('KlipyProvider items fit the IPC schema', () => {
+  it('truncates a long title to 500 characters without splitting a surrogate pair', async () => {
+    const long = { ...item('a'), content_description: 'x'.repeat(600) }
+    const emoji = { ...item('b'), content_description: `${'x'.repeat(499)}😀` }
+    const { provider } = setup(() => jsonResponse(page([long, emoji])))
+    const { items } = await provider.trending(null)
+    expect(items.map((gif) => gif.title)).toEqual(['x'.repeat(500), 'x'.repeat(499)])
+  })
+
+  it('skips items with an over-long id or media URL', async () => {
+    const longName = 'n'.repeat(2048)
+    const longUrl = { id: 'u', media_formats: { gif: media(longName, 10, 10) } }
+    const longPreview = {
+      id: 'p',
+      media_formats: { gif: media('p', 10, 10), tinygif: media(longName, 10, 10) }
+    }
+    const results = [item('i'.repeat(201)), longUrl, longPreview, item('i'.repeat(200))]
+    const { provider } = setup(() => jsonResponse(page(results)))
+    const { items } = await provider.trending(null)
+    expect(items.map((gif) => gif.id)).toEqual(['i'.repeat(200)])
+  })
+})

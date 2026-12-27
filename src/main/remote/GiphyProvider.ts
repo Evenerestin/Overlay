@@ -5,10 +5,10 @@ import { GIPHY_API_BASE, REMOTE_PAGE_SIZE } from './constants'
 import {
   type GifProvider,
   type GifProviderOptions,
-  hasAllowedMedia,
   isAllowedMediaUrl,
   normalizeQuery,
-  requestJson
+  requestJson,
+  toListedItems
 } from './GifProvider'
 import { connectionError } from './providerErrors'
 
@@ -51,7 +51,7 @@ function toRemoteGif(raw: unknown): RemoteGif[] {
     previewHeight: images.fixed_width.height,
     url: original && isAllowedMediaUrl('giphy', original) ? original : images.fixed_width.url
   }
-  return hasAllowedMedia(gif) ? [gif] : []
+  return toListedItems(gif)
 }
 
 function nextCursor(pagination: z.infer<typeof paginationSchema> | undefined): string | null {

@@ -5,9 +5,9 @@ import { KLIPY_API_BASE, REMOTE_PAGE_SIZE } from './constants'
 import {
   type GifProvider,
   type GifProviderOptions,
-  hasAllowedMedia,
   normalizeQuery,
-  requestJson
+  requestJson,
+  toListedItems
 } from './GifProvider'
 import { connectionError } from './providerErrors'
 
@@ -44,7 +44,7 @@ function toRemoteGif(raw: unknown): RemoteGif[] {
     previewHeight: preview.dims[1],
     url: media_formats.gif.url
   }
-  return hasAllowedMedia(gif) ? [gif] : []
+  return toListedItems(gif)
 }
 
 /** KLIPY through its Tenor-compatible v2 API. */
