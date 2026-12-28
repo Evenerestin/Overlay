@@ -28,7 +28,7 @@ test.afterEach(async () => {
 
 test('launches and shows the dashboard window with the curated API bridged', async () => {
   const page = await electronApp.firstWindow()
-  await page.waitForSelector('#root > *')
+  await page.waitForSelector('#root > :not(style)')
 
   const hasApi = await page.evaluate(() => typeof window.api?.folders?.getTree === 'function')
   expect(hasApi).toBe(true)
@@ -36,7 +36,7 @@ test('launches and shows the dashboard window with the curated API bridged', asy
 
 test('toggling the overlay from the renderer opens a second window', async () => {
   const page = await electronApp.firstWindow()
-  await page.waitForSelector('#root > *')
+  await page.waitForSelector('#root > :not(style)')
 
   expect(electronApp.windows()).toHaveLength(1)
 
