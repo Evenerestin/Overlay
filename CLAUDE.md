@@ -125,6 +125,6 @@ Three independent, **opt-in** features (all default off in `AppSettings`): `sema
 
 ### CI/CD (`.github/workflows/`)
 
-- `ci.yml` runs on push/PR to `main`: separate `lint-and-typecheck`, `test` (vitest), and `build` (matrix across ubuntu/windows/macos) jobs, plus an `e2e` job (Playwright) that's `continue-on-error: true` since GUI automation in CI is unproven for this project — promote it to required once it's shown to be stable across a few runs.
+- `ci.yml` runs on push/PR to `main`: separate `lint-and-typecheck`, `test` (vitest), and `build` (matrix across ubuntu/windows; macOS is built only by `release.yml` because hosted macOS runners kept failing to start) jobs, plus an `e2e` job (Playwright) that's `continue-on-error: true` since GUI automation in CI is unproven for this project — promote it to required once it's shown to be stable across a few runs.
 - `release.yml` triggers on pushing a tag matching `v*`, builds+publishes via `npm run release:win/mac/linux` (`electron-builder --publish always`) to GitHub Releases (`electron-builder.yml`'s `publish: { provider: github, owner: Evenerestin, repo: Overlay }`, matching `dev-app-update.yml`).
 - Code signing/notarization secrets (`WIN_CSC_LINK`/`WIN_CSC_KEY_PASSWORD`, `MAC_CSC_LINK`/`MAC_CSC_KEY_PASSWORD`, `APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID`) are documented in README.md's "Releasing" section — electron-builder skips signing/notarization gracefully (not a failure) when they're absent, so releases work unsigned until real certs/an Apple Developer account are added.
